@@ -37,7 +37,7 @@ const db = createClient({
     try { await db.execute("ALTER TABLE usuarios ADD COLUMN fecha_ingreso TEXT DEFAULT ''"); } catch (e) {}
     try { await db.execute("ALTER TABLE usuarios ADD COLUMN permisos_custom TEXT DEFAULT ''"); } catch (e) {}
 
-    // 2. ASCENSOS & EVALUACIONES
+    // 2. ASCENSOS & EVALUACIONES (Con fecha_warn para medir antigüedad del WARN)
     await db.execute(`
       CREATE TABLE IF NOT EXISTS registro_ascensos (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -49,6 +49,7 @@ const db = createClient({
         rango_postular TEXT DEFAULT '',
         rango_propuesto TEXT DEFAULT '',
         faltas TEXT DEFAULT 'NINGUNA',
+        fecha_warn TEXT DEFAULT '',
         horas_semana TEXT DEFAULT '',
         examen TEXT DEFAULT 'NO APLICA',
         estado TEXT DEFAULT 'Activo',
@@ -64,6 +65,7 @@ const db = createClient({
     try { await db.execute("ALTER TABLE registro_ascensos ADD COLUMN descripcion TEXT DEFAULT ''"); } catch (e) {}
     try { await db.execute("ALTER TABLE registro_ascensos ADD COLUMN rango_postular TEXT DEFAULT ''"); } catch (e) {}
     try { await db.execute("ALTER TABLE registro_ascensos ADD COLUMN rango_propuesto TEXT DEFAULT ''"); } catch (e) {}
+    try { await db.execute("ALTER TABLE registro_ascensos ADD COLUMN fecha_warn TEXT DEFAULT ''"); } catch (e) {}
 
     // 3. FORMACIONES Y LIMBO DE ASPIRANTES
     await db.execute(`
@@ -94,7 +96,7 @@ const db = createClient({
       )
     `);
 
-    // 4. COORDINACIÓN (Con rango_postular para ascensos a Coordinador y Jefaturas)
+    // 4. COORDINACIÓN (Soporte para capturas .PNG y limpieza en cierre semanal)
     await db.execute(`
       CREATE TABLE IF NOT EXISTS registro_coordinacion (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -106,6 +108,8 @@ const db = createClient({
         estado TEXT DEFAULT 'Activo',
         desempeno TEXT DEFAULT 'Excelente',
         feedback_semanal TEXT DEFAULT '',
+        png_feedback TEXT DEFAULT '',
+        nombre_png TEXT DEFAULT '',
         pdf_feedback TEXT DEFAULT '',
         nombre_pdf TEXT DEFAULT '',
         actualizado_por TEXT,
@@ -117,6 +121,8 @@ const db = createClient({
     try { await db.execute("ALTER TABLE registro_coordinacion ADD COLUMN desempeno TEXT DEFAULT 'Excelente'"); } catch (e) {}
     try { await db.execute("ALTER TABLE registro_coordinacion ADD COLUMN pdf_feedback TEXT DEFAULT ''"); } catch (e) {}
     try { await db.execute("ALTER TABLE registro_coordinacion ADD COLUMN nombre_pdf TEXT DEFAULT ''"); } catch (e) {}
+    try { await db.execute("ALTER TABLE registro_coordinacion ADD COLUMN png_feedback TEXT DEFAULT ''"); } catch (e) {}
+    try { await db.execute("ALTER TABLE registro_coordinacion ADD COLUMN nombre_png TEXT DEFAULT ''"); } catch (e) {}
     try { await db.execute("ALTER TABLE registro_coordinacion ADD COLUMN rango_postular TEXT DEFAULT 'Supervisor'"); } catch (e) {}
 
     // 5. TESORERÍA & PAGOS
@@ -185,7 +191,7 @@ const db = createClient({
       )
     `);
 
-    // 9. CONFIGURACIÓN DEL SISTEMA (WEBHOOK DISCORD)
+    // 9. CONFIGURACIÓN DEL SISTEMA (2 WEBHOOKS: OFICIAL Y PRUEBAS)
     await db.execute(`
       CREATE TABLE IF NOT EXISTS configuracion_sistema (
         clave TEXT PRIMARY KEY,
@@ -196,6 +202,11 @@ const db = createClient({
     await db.execute({
       sql: "INSERT OR IGNORE INTO configuracion_sistema (clave, valor) VALUES ('discord_webhook', ?)",
       args: [process.env.DISCORD_WEBHOOK_URL || '']
+    });
+
+    await db.execute({
+      sql: "INSERT OR IGNORE INTO configuracion_sistema (clave, valor) VALUES ('discord_webhook_test', ?)",
+      args: [process.env.DISCORD_WEBHOOK_TEST_URL || '']
     });
 
     console.log("[DB] Base de datos verificada y sincronizada al 100%.");

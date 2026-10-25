@@ -11,8 +11,8 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
 
 app.use(compression());
-app.use(express.json({ limit: '35mb' }));
-app.use(express.urlencoded({ limit: '35mb', extended: true }));
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
 app.use(express.static(__dirname));
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -154,7 +154,6 @@ async function sincronizarRangoYPermisosUsuario(nombre, discordId, nuevoRango) {
     }
 }
 
-// Evita duplicar el mismo pago pendiente el mismo día si desmarcan y vuelven a marcar la tabla
 async function registrarPagoSinDuplicar(personal, rango, concepto, cantidad, hoy, registradoPor) {
     const check = await db.execute({
         sql: "SELECT id FROM registro_pagos WHERE LOWER(TRIM(personal)) = LOWER(TRIM(?)) AND concepto = ? AND estado = 'Pendiente' AND fecha_pago = ?",
@@ -198,6 +197,209 @@ async function sumarInstruccionFormador(nombreFormador) {
             args: [formadorClean, formadorClean]
         });
     }
+}
+
+// FUNCIÓN CENTRAL PARA ARMAR EL DICTAMEN SEMANAL (Sirve tanto para Simulación/Vista Previa como para Ejecución Real)
+async function construirDatosCierreSemanal() {
+    const [todosRes, coordRes, controlRes] = await Promise.all([
+        db.execute("SELECT * FROM registro_ascensos WHERE jefatura IN ('enfermeria', 'cirugia', 'medicina')"),
+        db.execute("SELECT id, discord_id, supervisor, rango, rango_postular, horas_semana, estado, desempeno, nombre_png, nombre_pdf FROM registro_coordinacion"),
+        db.execute("SELECT * FROM control_tablas_listas")
+    ]);
+
+    const todos = todosRes.rows || [];
+    const listaCoord = coordRes.rows || [];
+    const controles = controlRes.rows || [];
+    const hoy = new Date().toISOString().split('T')[0];
+
+    const emsManual = { enfermeria: null, medicina: null, cirugia: null };
+    for (const c of controles) {
+        if (['enfermeria', 'medicina', 'cirugia'].includes(c.jefatura) && c.ems_semana_nombre && c.ems_semana_nombre.trim() !== '') {
+            emsManual[c.jefatura] = {
+                nombre: c.ems_semana_nombre,
+                discord_id: c.ems_semana_discord || 'N/A',
+                horas: c.ems_semana_horas || 'Destacado',
+                rango: 'EMS de la Semana'
+            };
+        }
+    }
+
+    const reporte = {
+        fecha: hoy,
+        expulsados: [],
+        inactividad: [],
+        descensos: [],
+        ascensosOperativa: {
+            "Auxiliar de Enfermería": [],
+            "Enfermero": [],
+            "Enfermero/a General": [],
+            "Enfermero/a Especialista": []
+        },
+        ascensosMedica: {
+            "Estudiante": [],
+            "Estudiante (En Espera)": [],
+            "Interno/a": [],
+            "Residente": [],
+            "Subespecialista": [],
+            "Especialista": []
+        },
+        ascensosEspeciales: [],
+        emsSemana: emsManual,
+        bonos50k: [],
+        bonos100k: []
+    };
+
+    const activosParaProcesar = [];
+
+    for (const item of todos) {
+        const h = parsearHorasServer(item.horas_semana);
+
+        if (item.faltas === 'DESPIDO') {
+            reporte.expulsados.push({
+                id: item.id,
+                nombre: item.nombre,
+                discord_id: item.discord_id,
+                rango_anterior: item.rango_actual,
+                jefatura: item.jefatura,
+                descripcion: item.descripcion
+            });
+            continue;
+        }
+
+        // Si tiene WARN o menos de 6 horas estando Activo (y no está en días de prueba), entra en Warning Actividad / Inactividad
+        if (item.faltas === 'WARN' || (h < 6 && (item.estado || 'Activo') === 'Activo' && !(item.descripcion || '').includes('PRUEBA_ACTIVA'))) {
+            reporte.inactividad.push({
+                nombre: item.nombre,
+                discord_id: item.discord_id,
+                rango_actual: item.rango_actual,
+                horas: item.horas_semana || '00:00 HRS',
+                motivo: item.faltas === 'WARN' ? `WARN (${item.fecha_warn || hoy})` : 'Baja actividad semanal'
+            });
+        }
+
+        activosParaProcesar.push(item);
+
+        if (h >= 50) {
+            reporte.bonos100k.push({ nombre: item.nombre, discord_id: item.discord_id, horas: item.horas_semana, rango: item.rango_actual, monto: 100000 });
+        } else if (h >= 25) {
+            reporte.bonos50k.push({ nombre: item.nombre, discord_id: item.discord_id, horas: item.horas_semana, rango: item.rango_actual, monto: 50000 });
+        }
+    }
+
+    // Incluir también a Supervisores/Coordinadores que hayan cumplido 25h o 50h en Bonos por Horas
+    for (const c of listaCoord) {
+        const hCoord = parsearHorasServer(c.horas_semana);
+        if (hCoord >= 50) {
+            reporte.bonos100k.push({ nombre: c.supervisor, discord_id: c.discord_id, horas: c.horas_semana, rango: c.rango || 'Supervisor', monto: 100000 });
+        } else if (hCoord >= 25) {
+            reporte.bonos50k.push({ nombre: c.supervisor, discord_id: c.discord_id, horas: c.horas_semana, rango: c.rango || 'Supervisor', monto: 50000 });
+        }
+    }
+
+    const operacionesAscensos = [];
+
+    for (const item of activosParaProcesar) {
+        let postular = (item.rango_postular || item.rango_actual || '').trim();
+        let nuevaJefatura = item.jefatura;
+        let nuevoRangoActual = postular;
+        let nuevoExamen = item.examen;
+
+        const esAscensoAJefatura = CARGOS_JEFATURA_LISTA.some(cargo => postular.toLowerCase() === cargo.toLowerCase());
+        if (esAscensoAJefatura) {
+            reporte.ascensosEspeciales.push({
+                nombre: item.nombre,
+                discord_id: item.discord_id,
+                rango_anterior: item.rango_actual,
+                rango_nuevo: postular
+            });
+            operacionesAscensos.push({ tipo: 'a_jefatura', item, postular });
+            continue;
+        }
+
+        if (postular === 'Supervisor' || postular === 'Coordinador' || postular.includes('Supervisor') || postular.includes('Coordinador')) {
+            const rangoCoordFinal = postular.includes('Coordinador') ? 'Coordinador' : 'Supervisor';
+            reporte.ascensosEspeciales.push({
+                nombre: item.nombre,
+                discord_id: item.discord_id,
+                rango_anterior: item.rango_actual,
+                rango_nuevo: rangoCoordFinal
+            });
+            operacionesAscensos.push({ tipo: 'a_coordinacion', item, rangoCoordFinal });
+            continue;
+        }
+
+        const veniaDeEnfermeria = item.jefatura === 'enfermeria';
+
+        if (postular.includes('(Cirugía)')) {
+            nuevaJefatura = 'cirugia';
+            nuevoRangoActual = postular.replace(' (Cirugía)', '').replace(' (Doble)', '').trim();
+            nuevoExamen = 'NO APLICA';
+        } else if (postular.includes('(Medicina)')) {
+            nuevaJefatura = 'medicina';
+            nuevoRangoActual = postular.replace(' (Medicina)', '').replace(' (Doble)', '').trim();
+            nuevoExamen = 'NO APLICA';
+        } else if (postular.includes('(Bajar)')) {
+            nuevaJefatura = 'enfermeria';
+            nuevoRangoActual = postular.replace(' (Bajar)', '').trim();
+        } else if (postular.includes('(En Espera)')) {
+            nuevaJefatura = 'enfermeria';
+            nuevoRangoActual = postular.replace(' (En Espera)', '').trim();
+            nuevoExamen = 'PENDIENTE';
+        }
+
+        const pesoAnt = JERARQUIA_SERVER[item.rango_actual] || 0;
+        const pesoNuevo = JERARQUIA_SERVER[nuevoRangoActual] || 0;
+
+        if (pesoNuevo < pesoAnt || postular.includes('(Bajar)')) {
+            reporte.descensos.push({
+                nombre: item.nombre,
+                discord_id: item.discord_id,
+                rango_anterior: item.rango_actual,
+                rango_nuevo: nuevoRangoActual
+            });
+        } else if (pesoNuevo > pesoAnt || (veniaDeEnfermeria && nuevaJefatura !== 'enfermeria')) {
+            const infoPersona = {
+                nombre: item.nombre,
+                discord_id: item.discord_id,
+                rango_anterior: item.rango_actual,
+                rango_nuevo: nuevoRangoActual,
+                jefatura_nueva: nuevaJefatura
+            };
+
+            if (nuevoRangoActual === 'Estudiante' && nuevaJefatura === 'enfermeria') {
+                reporte.ascensosMedica["Estudiante (En Espera)"].push(infoPersona);
+            } else if (reporte.ascensosOperativa[nuevoRangoActual] !== undefined) {
+                reporte.ascensosOperativa[nuevoRangoActual].push(infoPersona);
+            } else if (reporte.ascensosMedica[nuevoRangoActual] !== undefined) {
+                reporte.ascensosMedica[nuevoRangoActual].push(infoPersona);
+            } else {
+                reporte.ascensosEspeciales.push(infoPersona);
+            }
+        }
+
+        operacionesAscensos.push({
+            tipo: 'regular',
+            item,
+            nuevoRangoActual,
+            nuevaJefatura,
+            nuevoExamen
+        });
+    }
+
+    for (const c of listaCoord) {
+        const rActual = (c.rango || 'Supervisor').trim();
+        const rPostular = (c.rango_postular || rActual).trim();
+        if (rPostular !== rActual) {
+            reporte.ascensosEspeciales.push({
+                nombre: c.supervisor,
+                discord_id: c.discord_id,
+                rango_anterior: rActual,
+                rango_nuevo: rPostular
+            });
+        }
+    }
+
+    return { reporte, operacionesAscensos, listaCoord, hoy };
 }
 
 // 1. REGISTRO & LOGIN
@@ -291,7 +493,7 @@ app.post('/api/login', async (req, res) => {
     }
 });
 
-// 2. PANEL ADMIN, PERMISOS PERSONALIZADOS & WEBHOOK CONFIG
+// 2. PANEL ADMIN, PERMISOS PERSONALIZADOS & DOBLE WEBHOOK CONFIG
 app.get('/api/usuarios', async (req, res) => {
     try {
         const result = await db.execute("SELECT id, discord_id, nombre, usuario, COALESCE(rango, 'Sin Rango (Pendiente)') as rango, COALESCE(rol, 'empleado') as rol, COALESCE(permisos_custom, '') as permisos_custom, fecha_ingreso, horas_semana FROM usuarios ORDER BY id ASC");
@@ -342,43 +544,67 @@ app.delete('/api/usuarios/:id', async (req, res) => {
     }
 });
 
-// CONFIGURACIÓN Y ENVÍO DE WEBHOOK DISCORD
+// CONFIGURACIÓN Y ENVÍO DE LOS 2 WEBHOOKS DISCORD (OFICIAL Y PRUEBAS)
 app.get('/api/config/webhook', async (req, res) => {
     try {
-        const result = await db.execute("SELECT valor FROM configuracion_sistema WHERE clave = 'discord_webhook'");
-        const url = (result.rows && result.rows.length > 0) ? result.rows[0].valor : (process.env.DISCORD_WEBHOOK_URL || '');
-        res.json({ webhook_url: url });
+        const result = await db.execute("SELECT clave, valor FROM configuracion_sistema WHERE clave IN ('discord_webhook', 'discord_webhook_test')");
+        let urlOficial = process.env.DISCORD_WEBHOOK_URL || '';
+        let urlTest = process.env.DISCORD_WEBHOOK_TEST_URL || '';
+        for (const r of (result.rows || [])) {
+            if (r.clave === 'discord_webhook' && r.valor) urlOficial = r.valor;
+            if (r.clave === 'discord_webhook_test' && r.valor) urlTest = r.valor;
+        }
+        res.json({ webhook_url: urlOficial, webhook_test_url: urlTest });
     } catch (e) {
-        res.json({ webhook_url: '' });
+        res.json({ webhook_url: '', webhook_test_url: '' });
     }
 });
 
 app.post('/api/config/webhook', async (req, res) => {
-    const { webhook_url } = req.body;
+    const { webhook_url, webhook_test_url } = req.body;
     try {
-        await db.execute({
-            sql: "INSERT OR REPLACE INTO configuracion_sistema (clave, valor) VALUES ('discord_webhook', ?)",
-            args: [(webhook_url || '').trim()]
-        });
-        res.json({ message: "Webhook de Discord guardado exitosamente." });
+        if (webhook_url !== undefined) {
+            await db.execute({
+                sql: "INSERT OR REPLACE INTO configuracion_sistema (clave, valor) VALUES ('discord_webhook', ?)",
+                args: [(webhook_url || '').trim()]
+            });
+        }
+        if (webhook_test_url !== undefined) {
+            await db.execute({
+                sql: "INSERT OR REPLACE INTO configuracion_sistema (clave, valor) VALUES ('discord_webhook_test', ?)",
+                args: [(webhook_test_url || '').trim()]
+            });
+        }
+        res.json({ message: "Webhooks de Discord (Oficial y Pruebas) guardados exitosamente." });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
 });
 
 app.post('/api/discord/enviar-reporte', async (req, res) => {
-    const { contenido } = req.body;
+    const { contenido, tipo } = req.body; // tipo: 'oficial' | 'pruebas'
     if (!contenido || !contenido.trim()) {
         return res.status(400).json({ error: "El contenido del reporte está vacío." });
     }
 
+    const claveBuscar = tipo === 'pruebas' ? 'discord_webhook_test' : 'discord_webhook';
+
     try {
-        const result = await db.execute("SELECT valor FROM configuracion_sistema WHERE clave = 'discord_webhook'");
+        const result = await db.execute({
+            sql: "SELECT valor FROM configuracion_sistema WHERE clave = ?",
+            args: [claveBuscar]
+        });
         let webhookUrl = (result.rows && result.rows.length > 0) ? result.rows[0].valor : '';
-        if (!webhookUrl) webhookUrl = process.env.DISCORD_WEBHOOK_URL || '';
+        if (!webhookUrl) {
+            webhookUrl = tipo === 'pruebas' ? (process.env.DISCORD_WEBHOOK_TEST_URL || '') : (process.env.DISCORD_WEBHOOK_URL || '');
+        }
 
         if (!webhookUrl || !webhookUrl.startsWith('https://discord')) {
-            return res.status(400).json({ error: "No hay una URL de Webhook válida configurada. Agrégala primero en el Panel de Cuentas." });
+            return res.status(400).json({ 
+                error: tipo === 'pruebas' 
+                    ? "No hay una URL de Webhook de PRUEBAS configurada. Agrégala en el Panel de Cuentas." 
+                    : "No hay una URL de Webhook OFICIAL configurada. Agrégala en el Panel de Cuentas." 
+            });
         }
 
         const fragmentos = dividirMensajeDiscord(contenido.trim(), 1950);
@@ -388,7 +614,7 @@ app.post('/api/discord/enviar-reporte', async (req, res) => {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    username: "EMS Origen Roleplay · Dirección",
+                    username: tipo === 'pruebas' ? "EMS Origen · Canal de Pruebas" : "EMS Origen Roleplay · Dirección",
                     content: fragmento
                 })
             });
@@ -399,13 +625,17 @@ app.post('/api/discord/enviar-reporte', async (req, res) => {
             }
         }
 
-        res.json({ message: "¡Reporte publicado exitosamente en el canal de Discord!" });
+        res.json({ 
+            message: tipo === 'pruebas' 
+                ? "🧪 ¡Vista previa enviada exitosamente a tu canal de PRUEBAS en Discord!" 
+                : "🚀 ¡Reporte oficial publicado exitosamente en el canal principal de Discord!" 
+        });
     } catch (e) {
         res.status(500).json({ error: "Error al conectar con Discord: " + e.message });
     }
 });
 
-// 3. REGISTROS DE EVALUACIÓN
+// 3. REGISTROS DE EVALUACIÓN (CON FECHA AUTOMÁTICA DE WARN)
 app.get('/api/ascensos', async (req, res) => {
     try {
         const result = await db.execute("SELECT * FROM registro_ascensos ORDER BY id DESC");
@@ -430,8 +660,8 @@ app.post('/api/ascensos', async (req, res) => {
         await db.execute({
             sql: `INSERT INTO registro_ascensos (
                     jefatura, discord_id, nombre_ems, nombre, rango_actual, rango_postular, rango_propuesto,
-                    faltas, horas_semana, examen, estado, descripcion, fecha_ingreso, actualizado_por
-                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    faltas, fecha_warn, horas_semana, examen, estado, descripcion, fecha_ingreso, actualizado_por
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
             args: [
                 jefatura, discordLimpio, nombre.trim(), nombre.trim(), rangoBase, rangoBase, rangoBase,
                 'NINGUNA', '', 'NO APLICA', 'Activo', marcaPrueba, fechaHoy, actualizado_por || 'Jefatura'
@@ -451,9 +681,8 @@ app.post('/api/ascensos', async (req, res) => {
     }
 });
 
-// ACTUALIZACIÓN EN TIEMPO REAL
 app.put('/api/ascensos/:id', async (req, res) => {
-    const { jefatura, discord_id, nombre, rango_actual, rango_postular, faltas, horas_semana, examen, estado, descripcion, fecha_ingreso } = req.body;
+    const { jefatura, discord_id, nombre, rango_actual, rango_postular, faltas, fecha_warn, horas_semana, examen, estado, descripcion, fecha_ingreso } = req.body;
     let discordLimpio = discord_id !== undefined && discord_id !== null ? String(discord_id).replace(/[^0-9]/g, '') || 'N/A' : null;
 
     try {
@@ -473,7 +702,17 @@ app.put('/api/ascensos/:id', async (req, res) => {
         let nuevoRangoPostular = rango_postular !== undefined ? rango_postular : registroActual.rango_postular;
         let nuevoExamen = examen !== undefined ? examen : registroActual.examen;
 
-        // Transferencia inmediata si alguien en el limbo de Enfermería aprueba el examen hacia Cirugía o Medicina
+        // Control automático de fecha_warn cuando se marca o desmarca WARN
+        const hoy = new Date().toISOString().split('T')[0];
+        let nuevaFechaWarn = fecha_warn !== undefined ? fecha_warn : (registroActual.fecha_warn || '');
+        if (faltas !== undefined) {
+            if (faltas === 'WARN' && !nuevaFechaWarn) {
+                nuevaFechaWarn = hoy;
+            } else if (faltas !== 'WARN') {
+                nuevaFechaWarn = '';
+            }
+        }
+
         if (registroActual.jefatura === 'enfermeria' && (nuevoRangoActual === 'Estudiante' || nuevoRangoActual === 'Interno/a')) {
             if (nuevoExamen === 'REALIZADO') {
                 if (nuevoRangoPostular && nuevoRangoPostular.includes('(Cirugía)')) {
@@ -500,6 +739,7 @@ app.put('/api/ascensos/:id', async (req, res) => {
                     rango_postular = COALESCE(?, rango_postular),
                     rango_propuesto = COALESCE(?, rango_propuesto),
                     faltas = COALESCE(?, faltas),
+                    fecha_warn = ?,
                     horas_semana = COALESCE(?, horas_semana),
                     examen = COALESCE(?, examen),
                     estado = COALESCE(?, estado),
@@ -508,7 +748,8 @@ app.put('/api/ascensos/:id', async (req, res) => {
                   WHERE id = ?`,
             args: [
                 nuevaJefatura, discordLimpio, nombre ? nombre.trim() : null, nombre ? nombre.trim() : null,
-                nuevoRangoActual, nuevoRangoPostular, nuevoRangoPostular, faltas || null, horas_semana !== undefined ? horas_semana.trim() : null,
+                nuevoRangoActual, nuevoRangoPostular, nuevoRangoPostular, faltas || null, nuevaFechaWarn,
+                horas_semana !== undefined ? horas_semana.trim() : null,
                 nuevoExamen, estado || null, descripcion !== undefined ? descripcion.trim() : null,
                 fecha_ingreso !== undefined ? fecha_ingreso.trim() : null, req.params.id
             ]
@@ -516,6 +757,16 @@ app.put('/api/ascensos/:id', async (req, res) => {
 
         notificar('ascensos_actualizados');
         res.json({ message: "Actualizado correctamente." });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// SIMULACIÓN / VISTA PREVIA DEL CIERRE SEMANAL SIN MODIFICAR AÚN LA BASE DE DATOS
+app.get('/api/ascensos/simular-cierre', async (req, res) => {
+    try {
+        const { reporte } = await construirDatosCierreSemanal();
+        res.json({ reporte });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
@@ -539,129 +790,39 @@ app.get('/api/ascensos/ultimo-reporte', async (req, res) => {
     }
 });
 
-// APLICAR ASCENSOS GLOBAL (NO DUPLICA BONOS EN TESORERÍA, SUMA TOTALES EN FORMACIONES Y TRANSFIERE A COORDINACIÓN/JEFATURAS)
+// APLICAR ASCENSOS GLOBAL Y BORRAR CAPTURAS .PNG DE COORDINACIÓN
 app.post('/api/ascensos/aplicar-todos-global', async (req, res) => {
     try {
-        const [todosRes, coordRes, controlRes] = await Promise.all([
-            db.execute("SELECT * FROM registro_ascensos WHERE jefatura IN ('enfermeria', 'cirugia', 'medicina')"),
-            db.execute("SELECT * FROM registro_coordinacion"),
-            db.execute("SELECT * FROM control_tablas_listas")
-        ]);
+        const { reporte, operacionesAscensos, listaCoord, hoy } = await construirDatosCierreSemanal();
 
-        const todos = todosRes.rows || [];
-        const listaCoord = coordRes.rows || [];
-        const controles = controlRes.rows || [];
-
-        const hoy = new Date().toISOString().split('T')[0];
-
-        // Leer los EMS de la semana elegidos manualmente por cada Jefatura
-        const emsManual = { enfermeria: null, medicina: null, cirugia: null };
-        for (const c of controles) {
-            if (['enfermeria', 'medicina', 'cirugia'].includes(c.jefatura) && c.ems_semana_nombre && c.ems_semana_nombre.trim() !== '') {
-                emsManual[c.jefatura] = {
-                    nombre: c.ems_semana_nombre,
-                    discord_id: c.ems_semana_discord || 'N/A',
-                    horas: c.ems_semana_horas || 'Destacado',
-                    rango: 'EMS de la Semana'
-                };
-            }
+        // 1. Archivar expulsados en historial_despidos
+        for (const exp of reporte.expulsados) {
+            await db.execute({
+                sql: `INSERT INTO historial_despidos (discord_id, nombre, rango_anterior, jefatura, fecha_despido, motivo, registrado_por)
+                      VALUES (?, ?, ?, ?, ?, ?, 'Cierre Semanal')`,
+                args: [
+                    exp.discord_id || 'N/A',
+                    exp.nombre,
+                    exp.rango_anterior,
+                    exp.jefatura,
+                    hoy,
+                    exp.descripcion && exp.descripcion.trim() !== '' ? exp.descripcion.trim() : 'Expulsión en Cierre Semanal'
+                ]
+            });
         }
 
-        const reporte = {
-            fecha: hoy,
-            expulsados: [],
-            descensos: [],
-            ascensosOperativa: {
-                "Auxiliar de Enfermería": [],
-                "Enfermero": [],
-                "Enfermero/a General": [],
-                "Enfermero/a Especialista": []
-            },
-            ascensosMedica: {
-                "Estudiante": [],
-                "Estudiante (En Espera)": [],
-                "Interno/a": [],
-                "Residente": [],
-                "Subespecialista": [],
-                "Especialista": []
-            },
-            ascensosEspeciales: [],
-            emsSemana: emsManual,
-            bonos50k: [],
-            bonos100k: []
-        };
-
-        const activosParaProcesar = [];
-
-        for (const item of todos) {
-            const h = parsearHorasServer(item.horas_semana);
-
-            // 1. Si tiene DESPIDO, archivarlo en historial_despidos
-            if (item.faltas === 'DESPIDO') {
-                reporte.expulsados.push({
-                    nombre: item.nombre,
-                    discord_id: item.discord_id,
-                    rango_anterior: item.rango_actual,
-                    jefatura: item.jefatura
-                });
-
-                await db.execute({
-                    sql: `INSERT INTO historial_despidos (discord_id, nombre, rango_anterior, jefatura, fecha_despido, motivo, registrado_por)
-                          VALUES (?, ?, ?, ?, ?, ?, 'Cierre Semanal')`,
-                    args: [
-                        item.discord_id || 'N/A',
-                        item.nombre,
-                        item.rango_actual,
-                        item.jefatura,
-                        hoy,
-                        item.descripcion && item.descripcion.trim() !== '' ? item.descripcion.trim() : 'Expulsión en Cierre Semanal'
-                    ]
-                });
-                continue;
-            }
-
-            activosParaProcesar.push(item);
-
-            // Solo recopilamos quién hizo 25+ y 50+ horas para el texto de Discord y el PDF (NO se insertan en Tesorería aquí)
-            if (h >= 50) {
-                reporte.bonos100k.push({ nombre: item.nombre, discord_id: item.discord_id, horas: item.horas_semana, rango: item.rango_actual, monto: 100000 });
-            } else if (h >= 25) {
-                reporte.bonos50k.push({ nombre: item.nombre, discord_id: item.discord_id, horas: item.horas_semana, rango: item.rango_actual, monto: 50000 });
-            }
-        }
-
-        // Eliminar expulsados de las tablas médicas
         await db.execute("DELETE FROM registro_ascensos WHERE faltas = 'DESPIDO' AND jefatura IN ('enfermeria', 'cirugia', 'medicina')");
 
         let aplicados = 0;
 
-        // 2. Procesar ascensos en Enfermería, Cirugía y Medicina
-        for (const item of activosParaProcesar) {
-            let postular = (item.rango_postular || item.rango_actual || '').trim();
-            let nuevaJefatura = item.jefatura;
-            let nuevoRangoActual = postular;
-            let nuevoExamen = item.examen;
-
-            // CASO A: Ascenso desde Medicina/Cirugía hacia JEFATURA -> Se borra de la tabla médica, se actualizan permisos en usuarios y va a Ascensos Especiales
-            const esAscensoAJefatura = CARGOS_JEFATURA_LISTA.some(cargo => postular.toLowerCase() === cargo.toLowerCase());
-            if (esAscensoAJefatura) {
-                await sincronizarRangoYPermisosUsuario(item.nombre, item.discord_id, postular);
+        // 2. Aplicar ascensos médicos, operativos y transferencias a Coordinación/Jefatura
+        for (const op of operacionesAscensos) {
+            const item = op.item;
+            if (op.tipo === 'a_jefatura') {
+                await sincronizarRangoYPermisosUsuario(item.nombre, item.discord_id, op.postular);
                 await db.execute({ sql: "DELETE FROM registro_ascensos WHERE id = ?", args: [item.id] });
-
-                reporte.ascensosEspeciales.push({
-                    nombre: item.nombre,
-                    discord_id: item.discord_id,
-                    rango_anterior: item.rango_actual,
-                    rango_nuevo: postular
-                });
                 aplicados++;
-                continue;
-            }
-
-            // CASO B: Ascenso desde Medicina/Cirugía hacia SUPERVISOR o COORDINADOR -> Se borra de la tabla médica y se mueve a Coordinación
-            if (postular === 'Supervisor' || postular === 'Coordinador' || postular.includes('Supervisor') || postular.includes('Coordinador')) {
-                const rangoCoordFinal = postular.includes('Coordinador') ? 'Coordinador' : 'Supervisor';
-
+            } else if (op.tipo === 'a_coordinacion') {
                 const existeEnCoord = await db.execute({
                     sql: "SELECT id FROM registro_coordinacion WHERE LOWER(TRIM(supervisor)) = LOWER(TRIM(?))",
                     args: [item.nombre]
@@ -670,105 +831,37 @@ app.post('/api/ascensos/aplicar-todos-global', async (req, res) => {
                 if (existeEnCoord.rows && existeEnCoord.rows.length > 0) {
                     await db.execute({
                         sql: "UPDATE registro_coordinacion SET rango = ?, rango_postular = ?, discord_id = ?, horas_semana = '00:00 HRS' WHERE id = ?",
-                        args: [rangoCoordFinal, rangoCoordFinal, item.discord_id || 'N/A', existeEnCoord.rows[0].id]
+                        args: [op.rangoCoordFinal, op.rangoCoordFinal, item.discord_id || 'N/A', existeEnCoord.rows[0].id]
                     });
                 } else {
                     await db.execute({
                         sql: `INSERT INTO registro_coordinacion (discord_id, supervisor, rango, rango_postular, horas_semana, estado, desempeno, actualizado_por)
                               VALUES (?, ?, ?, ?, '00:00 HRS', 'Activo', 'Excelente', 'Ascenso Cierre Semanal')`,
-                        args: [item.discord_id || 'N/A', item.nombre, rangoCoordFinal, rangoCoordFinal]
+                        args: [item.discord_id || 'N/A', item.nombre, op.rangoCoordFinal, op.rangoCoordFinal]
                     });
                 }
 
-                await sincronizarRangoYPermisosUsuario(item.nombre, item.discord_id, rangoCoordFinal);
+                await sincronizarRangoYPermisosUsuario(item.nombre, item.discord_id, op.rangoCoordFinal);
                 await db.execute({ sql: "DELETE FROM registro_ascensos WHERE id = ?", args: [item.id] });
-
-                reporte.ascensosEspeciales.push({
-                    nombre: item.nombre,
-                    discord_id: item.discord_id,
-                    rango_anterior: item.rango_actual,
-                    rango_nuevo: rangoCoordFinal
+                aplicados++;
+            } else if (op.tipo === 'regular') {
+                await db.execute({
+                    sql: `UPDATE registro_ascensos SET 
+                            rango_actual = ?, rango_postular = ?, rango_propuesto = ?, jefatura = ?, examen = ?, horas_semana = '00:00 HRS'
+                          WHERE id = ?`,
+                    args: [op.nuevoRangoActual, op.nuevoRangoActual, op.nuevoRangoActual, op.nuevaJefatura, op.nuevoExamen, item.id]
                 });
                 aplicados++;
-                continue;
             }
-
-            // CASO C: Ascensos médicos y operativos regulares
-            const veniaDeEnfermeria = item.jefatura === 'enfermeria';
-
-            if (postular.includes('(Cirugía)')) {
-                nuevaJefatura = 'cirugia';
-                nuevoRangoActual = postular.replace(' (Cirugía)', '').replace(' (Doble)', '').trim();
-                nuevoExamen = 'NO APLICA';
-            } else if (postular.includes('(Medicina)')) {
-                nuevaJefatura = 'medicina';
-                nuevoRangoActual = postular.replace(' (Medicina)', '').replace(' (Doble)', '').trim();
-                nuevoExamen = 'NO APLICA';
-            } else if (postular.includes('(Bajar)')) {
-                nuevaJefatura = 'enfermeria';
-                nuevoRangoActual = postular.replace(' (Bajar)', '').trim();
-            } else if (postular.includes('(En Espera)')) {
-                nuevaJefatura = 'enfermeria';
-                nuevoRangoActual = postular.replace(' (En Espera)', '').trim();
-                nuevoExamen = 'PENDIENTE';
-            }
-
-            const pesoAnt = JERARQUIA_SERVER[item.rango_actual] || 0;
-            const pesoNuevo = JERARQUIA_SERVER[nuevoRangoActual] || 0;
-
-            if (pesoNuevo < pesoAnt || postular.includes('(Bajar)')) {
-                reporte.descensos.push({
-                    nombre: item.nombre,
-                    discord_id: item.discord_id,
-                    rango_anterior: item.rango_actual,
-                    rango_nuevo: nuevoRangoActual
-                });
-            } else if (pesoNuevo > pesoAnt || (veniaDeEnfermeria && nuevaJefatura !== 'enfermeria')) {
-                const infoPersona = {
-                    nombre: item.nombre,
-                    discord_id: item.discord_id,
-                    rango_anterior: item.rango_actual,
-                    rango_nuevo: nuevoRangoActual,
-                    jefatura_nueva: nuevaJefatura
-                };
-
-                // Separar en la plantilla quién subió a Estudiante en Espera vs Estudiante ya asignado a rama
-                if (nuevoRangoActual === 'Estudiante' && nuevaJefatura === 'enfermeria') {
-                    reporte.ascensosMedica["Estudiante (En Espera)"].push(infoPersona);
-                } else if (reporte.ascensosOperativa[nuevoRangoActual] !== undefined) {
-                    reporte.ascensosOperativa[nuevoRangoActual].push(infoPersona);
-                } else if (reporte.ascensosMedica[nuevoRangoActual] !== undefined) {
-                    reporte.ascensosMedica[nuevoRangoActual].push(infoPersona);
-                } else {
-                    reporte.ascensosEspeciales.push(infoPersona);
-                }
-            }
-
-            await db.execute({
-                sql: `UPDATE registro_ascensos SET 
-                        rango_actual = ?, rango_postular = ?, rango_propuesto = ?, jefatura = ?, examen = ?, horas_semana = '00:00 HRS'
-                      WHERE id = ?`,
-                args: [nuevoRangoActual, nuevoRangoActual, nuevoRangoActual, nuevaJefatura, nuevoExamen, item.id]
-            });
-            aplicados++;
         }
 
-        // 3. Procesar ascensos dentro de Coordinación (Supervisores -> Coordinador o Jefaturas) y limpiar PDFs/Horas
+        // 3. Procesar ascensos en Coordinación y borrar todas las imágenes PNG/PDFs sin saturar memoria
         for (const c of listaCoord) {
             const rActual = (c.rango || 'Supervisor').trim();
             const rPostular = (c.rango_postular || rActual).trim();
 
             if (rPostular !== rActual) {
-                reporte.ascensosEspeciales.push({
-                    nombre: c.supervisor,
-                    discord_id: c.discord_id,
-                    rango_anterior: rActual,
-                    rango_nuevo: rPostular
-                });
-
                 await sincronizarRangoYPermisosUsuario(c.supervisor, c.discord_id, rPostular);
-
-                // Si desde Coordinación asciende a una Jefatura de departamento, se retira de Coordinación porque ya pasa a ser Jefatura
                 const subeAJefaturaDepto = CARGOS_JEFATURA_LISTA.some(cargo => rPostular.toLowerCase() === cargo.toLowerCase());
                 if (subeAJefaturaDepto) {
                     await db.execute({ sql: "DELETE FROM registro_coordinacion WHERE id = ?", args: [c.id] });
@@ -779,13 +872,13 @@ app.post('/api/ascensos/aplicar-todos-global', async (req, res) => {
             await db.execute({
                 sql: `UPDATE registro_coordinacion SET 
                         rango = ?, rango_postular = ?, horas_semana = '00:00 HRS', 
-                        pdf_feedback = '', nombre_pdf = '', feedback_semanal = ''
+                        png_feedback = '', nombre_png = '', pdf_feedback = '', nombre_pdf = '', feedback_semanal = ''
                       WHERE id = ?`,
                 args: [rPostular, rPostular, c.id]
             });
         }
 
-        // 4. Sumar instrucciones_hechas a instrucciones_totales en Formaciones y reiniciar semanales y total_pago a 0 (SIN mandar pagos duplicados a Tesorería)
+        // 4. Sumar instrucciones_hechas a instrucciones_totales en Formaciones y reiniciar semanales a 0
         await db.execute(`
             UPDATE registro_formaciones 
             SET instrucciones_totales = COALESCE(instrucciones_totales, 0) + COALESCE(instrucciones_hechas, 0),
@@ -810,7 +903,7 @@ app.post('/api/ascensos/aplicar-todos-global', async (req, res) => {
         notificar('despidos_actualizados');
 
         res.json({ 
-            message: `Cierre completado: ${aplicados} efectivos evaluados, instrucciones sumadas al histórico total, despidos archivados y PDFs de Coordinación limpiados (sin duplicar bonos en Tesorería).`,
+            message: `Cierre completado: ${aplicados} efectivos evaluados, despidos archivados y fotos PNG de Coordinación eliminadas correctamente.`,
             reporte
         });
     } catch (e) {
@@ -829,7 +922,7 @@ app.delete('/api/ascensos/:id', async (req, res) => {
     }
 });
 
-// CONTROL DE TABLAS LISTAS (Único lugar donde se envían automáticamente bonos de 25h/50h y pagos de Formadores a Tesorería)
+// CONTROL DE TABLAS LISTAS
 app.get('/api/control-tablas', async (req, res) => {
     try {
         const result = await db.execute("SELECT * FROM control_tablas_listas");
@@ -879,7 +972,6 @@ app.post('/api/control-tablas/toggle', async (req, res) => {
 
         let bonosEnviados = 0;
 
-        // Cuando la Jefatura marca su tabla como LISTA (1), se envían los bonos a Tesorería
         if (nuevoEstado === 1) {
             if (['cirugia', 'medicina', 'enfermeria'].includes(jefatura)) {
                 const personalRes = await db.execute({
@@ -913,7 +1005,6 @@ app.post('/api/control-tablas/toggle', async (req, res) => {
                         bonosEnviados++;
                     }
                 }
-                // Sumar instrucciones_hechas a instrucciones_totales y dejar semanales y total_pago en 0
                 await db.execute(`
                     UPDATE registro_formaciones 
                     SET instrucciones_totales = COALESCE(instrucciones_totales, 0) + COALESCE(instrucciones_hechas, 0),
@@ -940,7 +1031,6 @@ app.post('/api/control-tablas/toggle', async (req, res) => {
     }
 });
 
-// SELECCIÓN MANUAL DEL EMS DE LA SEMANA POR JEFATURA (Envía Bono de $200,000 a Tesorería)
 app.post('/api/control-tablas/ems-semana', async (req, res) => {
     const { jefatura, nombre, discord_id, rango, horas_semana, registrado_por } = req.body;
     if (!jefatura || !nombre) {
@@ -1013,7 +1103,6 @@ app.put('/api/formaciones/:id', async (req, res) => {
         let cantTotales = null;
         let totalPago = null;
 
-        // Al editar instrucciones_hechas solo actualizamos las semanales y el total_pago; la suma al histórico total ocurre al cerrar/marcar lista la tabla
         if (instrucciones_hechas !== undefined) {
             cantSemanal = Math.max(0, parseFloat(instrucciones_hechas) || 0);
             totalPago = cantSemanal * 50000;
@@ -1061,7 +1150,6 @@ app.post('/api/formaciones/corte-semanal', async (req, res) => {
                 enviados++;
             }
         }
-        // Sumar las instrucciones semanales a las instrucciones totales y dejar semanales y total_pago en 0
         await db.execute(`
             UPDATE registro_formaciones 
             SET instrucciones_totales = COALESCE(instrucciones_totales, 0) + COALESCE(instrucciones_hechas, 0),
@@ -1086,7 +1174,7 @@ app.delete('/api/formaciones/:id', async (req, res) => {
     }
 });
 
-// RUTAS DEL LIMBO DE ASPIRANTES EN FORMACIONES (PENDIENTES IC)
+// RUTAS DEL LIMBO DE ASPIRANTES EN FORMACIONES
 app.get('/api/formaciones/limbo', async (req, res) => {
     try {
         const result = await db.execute("SELECT * FROM aspirantes_limbo ORDER BY id DESC");
@@ -1148,8 +1236,8 @@ app.post('/api/formaciones/limbo/:id/aprobar', async (req, res) => {
         await db.execute({
             sql: `INSERT INTO registro_ascensos (
                     jefatura, discord_id, nombre_ems, nombre, rango_actual, rango_postular, rango_propuesto,
-                    faltas, horas_semana, examen, estado, descripcion, fecha_ingreso, actualizado_por
-                  ) VALUES ('enfermeria', ?, ?, ?, 'Celador/a', 'Celador/a', 'Celador/a', 'NINGUNA', '', 'NO APLICA', 'Activo', 'PRUEBA_ACTIVA', ?, ?)`,
+                    faltas, fecha_warn, horas_semana, examen, estado, descripcion, fecha_ingreso, actualizado_por
+                  ) VALUES ('enfermeria', ?, ?, ?, 'Celador/a', 'Celador/a', 'Celador/a', 'NINGUNA', '', '', 'NO APLICA', 'Activo', 'PRUEBA_ACTIVA', ?, ?)`,
             args: [asp.discord_id || 'N/A', asp.nombre, asp.nombre, asp.fecha_ingreso || hoy, aprobado_por || asp.registrado_por || 'Formaciones']
         });
 
@@ -1177,13 +1265,13 @@ app.delete('/api/formaciones/limbo/:id', async (req, res) => {
     }
 });
 
-// 5. COORDINACIÓN (Ordenado con Coordinador arriba + Rango a Postular + Desempeño + PDF ligero)
+// 5. COORDINACIÓN (Soporte completo de archivos .PNG visibles para todos los autorizados)
 app.get('/api/coordinacion', async (req, res) => {
     try {
         const sql = `SELECT id, discord_id, supervisor, rango, COALESCE(rango_postular, rango) as rango_postular, 
                             horas_semana, estado, COALESCE(desempeno, 'Excelente') as desempeno, 
-                            feedback_semanal, nombre_pdf, 
-                            CASE WHEN pdf_feedback IS NOT NULL AND pdf_feedback != '' THEN 1 ELSE 0 END as tiene_pdf,
+                            feedback_semanal, COALESCE(NULLIF(nombre_png, ''), nombre_pdf, '') as nombre_png, 
+                            CASE WHEN (png_feedback IS NOT NULL AND png_feedback != '') OR (pdf_feedback IS NOT NULL AND pdf_feedback != '') THEN 1 ELSE 0 END as tiene_png,
                             actualizado_por, updated_at 
                      FROM registro_coordinacion 
                      ORDER BY CASE WHEN rango = 'Coordinador' THEN 0 ELSE 1 END ASC, id ASC`;
@@ -1194,14 +1282,14 @@ app.get('/api/coordinacion', async (req, res) => {
     }
 });
 
-app.get('/api/coordinacion/:id/pdf', async (req, res) => {
+app.get('/api/coordinacion/:id/png', async (req, res) => {
     try {
         const result = await db.execute({
-            sql: "SELECT pdf_feedback, nombre_pdf, supervisor FROM registro_coordinacion WHERE id = ?",
+            sql: "SELECT COALESCE(NULLIF(png_feedback, ''), pdf_feedback, '') as png_feedback, COALESCE(NULLIF(nombre_png, ''), nombre_pdf, 'Reporte.png') as nombre_png, supervisor FROM registro_coordinacion WHERE id = ?",
             args: [req.params.id]
         });
-        if (!result.rows || result.rows.length === 0 || !result.rows[0].pdf_feedback) {
-            return res.status(404).json({ error: "Este supervisor no tiene un reporte PDF adjunto." });
+        if (!result.rows || result.rows.length === 0 || !result.rows[0].png_feedback) {
+            return res.status(404).json({ error: "Este supervisor no tiene una imagen PNG adjunta." });
         }
         res.json(result.rows[0]);
     } catch (e) {
@@ -1233,7 +1321,7 @@ app.post('/api/coordinacion', async (req, res) => {
 });
 
 app.put('/api/coordinacion/:id', async (req, res) => {
-    const { estado, desempeno, feedback_semanal, rango, rango_actual, rango_postular, horas_semana, discord_id, supervisor, pdf_feedback, nombre_pdf } = req.body;
+    const { estado, desempeno, feedback_semanal, rango, rango_actual, rango_postular, horas_semana, discord_id, supervisor, png_feedback, nombre_png } = req.body;
     const rangoFinal = rango || rango_actual || null;
     let discordLimpio = discord_id !== undefined && discord_id !== null ? String(discord_id).replace(/[^0-9]/g, '') : null;
 
@@ -1248,13 +1336,17 @@ app.put('/api/coordinacion/:id', async (req, res) => {
                     horas_semana = COALESCE(?, horas_semana),
                     discord_id = COALESCE(?, discord_id),
                     supervisor = COALESCE(?, supervisor),
-                    pdf_feedback = COALESCE(?, pdf_feedback),
-                    nombre_pdf = COALESCE(?, nombre_pdf)
+                    png_feedback = COALESCE(?, png_feedback),
+                    nombre_png = COALESCE(?, nombre_png),
+                    pdf_feedback = CASE WHEN ? IS NOT NULL THEN '' ELSE pdf_feedback END,
+                    nombre_pdf = CASE WHEN ? IS NOT NULL THEN '' ELSE nombre_pdf END
                   WHERE id = ?`,
             args: [
                 estado || null, desempeno || null, feedback_semanal !== undefined ? feedback_semanal.trim() : null, rangoFinal,
                 rango_postular || null, horas_semana !== undefined ? horas_semana.trim() : null, discordLimpio, supervisor || null,
-                pdf_feedback !== undefined ? pdf_feedback : null, nombre_pdf !== undefined ? nombre_pdf : null, req.params.id
+                png_feedback !== undefined ? png_feedback : null, nombre_png !== undefined ? nombre_png : null,
+                png_feedback !== undefined ? png_feedback : null, nombre_png !== undefined ? nombre_png : null,
+                req.params.id
             ]
         });
 
