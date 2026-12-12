@@ -23,7 +23,7 @@
           <h1 class="text-xl md:text-2xl font-black uppercase text-white tracking-wider flex items-center gap-2">
             EMS <span class="text-pink-400">ORIGEN</span> <span class="text-xs font-bold text-zinc-400">ROLEPLAY</span>
           </h1>
-          <p class="text-xs text-zinc-400">Control Departamental de Evaluaciones, Formaciones, Coordinación PNG, Despidos y Tesorería</p>
+          <p class="text-xs text-zinc-400">Control Departamental de Evaluaciones, Bot Discord (Apodos y Roles), Formaciones, Coordinación y Tesorería</p>
         </div>
       </div>
 
@@ -67,6 +67,7 @@
 
     <main id="contenedor-secciones"></main>
 
+    <!-- FORMACIONES -->
     <section id="seccion-formaciones" class="hidden space-y-5">
       <div class="card-ems p-6 rounded-3xl space-y-4 border-l-4 border-emerald-500">
         <h2 class="text-xl font-black text-white uppercase">🎓 Registro de Aspirantes / Nuevos Celadores</h2>
@@ -119,6 +120,7 @@
       </div>
     </section>
 
+    <!-- COORDINACIÓN -->
     <section id="seccion-coordinacion" class="hidden space-y-4">
       <div class="card-ems p-6 rounded-3xl space-y-5 border-l-4 border-pink-400">
         <h2 class="text-2xl font-black text-white uppercase">🛡️ Coordinación General · Capturas PNG</h2>
@@ -140,6 +142,7 @@
       </div>
     </section>
 
+    <!-- TESORERÍA -->
     <section id="seccion-pagos" class="hidden space-y-4">
       <div class="card-ems p-6 rounded-3xl space-y-5 border-l-4 border-emerald-500">
         <div class="flex flex-wrap justify-between items-center gap-4 border-b border-zinc-800 pb-4">
@@ -171,6 +174,7 @@
       </div>
     </section>
 
+    <!-- CENSO GENERAL -->
     <section id="seccion-censo" class="hidden space-y-4">
       <div class="card-ems p-6 rounded-3xl space-y-5 border-l-4 border-rose-600">
         <div class="flex flex-wrap justify-between items-center gap-4 border-b border-zinc-800 pb-4">
@@ -190,6 +194,7 @@
       </div>
     </section>
 
+    <!-- HISTORIAL DE DESPIDOS -->
     <section id="seccion-despidos" class="hidden space-y-4">
       <div class="card-ems p-6 rounded-3xl space-y-5 border-l-4 border-red-600">
         <div class="flex flex-wrap justify-between items-center gap-4 border-b border-zinc-800 pb-4">
@@ -216,15 +221,109 @@
       </div>
     </section>
 
+    <!-- APARTADO DEL BOT: CATÁLOGO DE IDS DE ROLES, PREFIJOS POR ASCENSO Y PREVISUALIZACIÓN -->
+    <section id="seccion-botconfig" class="hidden space-y-5">
+      <!-- 1. CATÁLOGO DE IDS DE ROLES DE DISCORD -->
+      <div class="card-ems p-6 rounded-3xl space-y-4 border-l-4 border-indigo-500">
+        <div>
+          <h2 class="text-xl font-black text-white uppercase">🏷️ Catálogo de IDs de Roles de Discord</h2>
+          <p class="text-xs text-zinc-400">Agrega aquí los IDs de tus roles de Discord (por ejemplo Celador, Escalas o Roles extra) para poder seleccionarlos abajo en cada ascenso.</p>
+        </div>
+
+        <div class="bg-black/50 p-4 rounded-2xl border border-zinc-800 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 text-xs">
+          <div>
+            <label class="block font-bold text-zinc-400 mb-1 text-[11px] uppercase">Nombre visible del Rol</label>
+            <input type="text" id="catRolNombre" placeholder="Ej. 『👀』・ Celador/a" class="w-full input-ems px-3 py-2.5 rounded-xl font-bold">
+          </div>
+          <div>
+            <label class="block font-bold text-zinc-400 mb-1 text-[11px] uppercase">ID del Rol en Discord</label>
+            <input type="text" id="catRolId" placeholder="1485396..." oninput="this.value = this.value.replace(/[^0-9]/g, '')" class="w-full input-ems px-3 py-2.5 rounded-xl font-mono-code">
+          </div>
+          <div>
+            <label class="block font-bold text-zinc-400 mb-1 text-[11px] uppercase">Categoría</label>
+            <select id="catRolCategoria" class="w-full input-ems px-3 py-2.5 rounded-xl font-bold">
+              <option value="rango">Rango EMS</option>
+              <option value="escala">Escala (Cirugía / Medicina)</option>
+              <option value="mando">Mando / Jefatura</option>
+              <option value="extra">Extra (Miembro EMS, etc.)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-bold text-zinc-400 mb-1 text-[11px] uppercase">Color en Vista Previa</label>
+            <input type="color" id="catRolColor" value="#f472b6" class="w-full h-[40px] bg-black border border-zinc-700 rounded-xl cursor-pointer px-1">
+          </div>
+          <div class="flex items-end">
+            <button onclick="agregarRolCatalogo()" class="w-full btn-discord py-2.5 rounded-xl uppercase text-xs">+ AGREGAR ROL</button>
+          </div>
+        </div>
+
+        <div id="listaCatalogoRoles" class="flex flex-wrap gap-2"></div>
+      </div>
+
+      <!-- 2. REGLAS DE PREFIJO Y ROLES POR ASCENSO -->
+      <div class="card-ems p-6 rounded-3xl space-y-4 border-l-4 border-pink-500">
+        <div>
+          <h2 class="text-xl font-black text-white uppercase">🤖 Prefijos de Apodo y Roles por cada Ascenso</h2>
+          <p class="text-xs text-zinc-400">Al ascender, el bot quita el prefijo anterior entre corchetes (ej. <span class="text-amber-300 font-mono-code">[Celador]</span>), pone el nuevo (ej. <span class="text-emerald-300 font-mono-code">[AUX]</span>), conserva el nombre del usuario y actualiza sus roles automáticamente.</p>
+        </div>
+
+        <div class="rounded-2xl border border-zinc-800 overflow-hidden">
+          <table class="fluid-table">
+            <thead>
+              <tr class="bg-pink-950/40 text-pink-200">
+                <th class="fluid-th w-48">RANGO DESTINO</th>
+                <th class="fluid-th w-36">PREFIJO APODO</th>
+                <th class="fluid-th w-52">EJEMPLO DE APODO</th>
+                <th class="fluid-th w-64">ROL PRINCIPAL A PONER</th>
+                <th class="fluid-th w-1/3">ROLES EXTRA AL ASCENDER (OPCIONAL)</th>
+                <th class="fluid-th text-right w-28">GUARDAR</th>
+              </tr>
+            </thead>
+            <tbody id="cuerpoTablaConfigBot"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 3. PREVISUALIZACIÓN DE CAMBIOS QUE HARÁ EL BOT -->
+      <div class="card-ems p-6 rounded-3xl space-y-4 border-l-4 border-emerald-500">
+        <div class="flex flex-wrap justify-between items-center gap-3 border-b border-zinc-800 pb-3">
+          <div>
+            <h2 class="text-xl font-black text-white uppercase">👀 Vista Previa de Cambios de Apodo y Roles (<span id="countCambiosBot">0</span>)</h2>
+            <p class="text-xs text-zinc-400">Revisa exactamente cómo quedará el apodo y qué roles pondrá/quitará el bot a cada persona que sube o baja de rango.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="cargarPreviewCambiosBot()" class="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold px-4 py-2 rounded-xl text-xs uppercase">🔄 Actualizar Vista</button>
+            <button onclick="ejecutarCambiosBotAhora()" id="btnEjecutarBotAhora" class="btn-discord px-5 py-2 rounded-xl text-xs uppercase">🤖 Aplicar Apodos y Roles en Discord</button>
+          </div>
+        </div>
+
+        <div class="rounded-2xl border border-zinc-800 overflow-hidden">
+          <table class="fluid-table">
+            <thead>
+              <tr class="bg-emerald-950/40 text-emerald-200">
+                <th class="fluid-th w-40">DISCORD ID</th>
+                <th class="fluid-th w-1/5">CAMBIO DE RANGO</th>
+                <th class="fluid-th w-1/4">APODO ANTES ➔ DESPUÉS</th>
+                <th class="fluid-th w-1/4">ROLES A PONER (+)</th>
+                <th class="fluid-th w-1/5">ROLES A QUITAR (-)</th>
+              </tr>
+            </thead>
+            <tbody id="cuerpoTablaPreviewBot"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL ADMIN -->
     <div id="seccion-admin" class="card-ems p-6 rounded-3xl space-y-6 hidden border-l-4 border-rose-600">
       <div class="flex flex-wrap justify-between items-center gap-4 border-b border-zinc-800 pb-4">
         <div>
-          <h2 class="text-xl font-black text-white uppercase">🩺 Panel de Cuentas, Bot Discord, Webhooks y Cierre Semanal</h2>
-          <p class="text-xs text-zinc-400">Al guardar un perfil se sincroniza el nombre/apodo y roles en Discord mediante el bot.</p>
+          <h2 class="text-xl font-black text-white uppercase">🩺 Panel de Cuentas, Webhooks y Cierre Semanal</h2>
+          <p class="text-xs text-zinc-400">Previsualiza primero el mensaje estilo Discord, manda prueba a tu canal de pruebas y aplica el cierre junto con los cambios del bot.</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button onclick="verUltimoReporteGuardado()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-black px-4 py-2.5 rounded-xl text-xs uppercase">📋 Ver Último Resumen</button>
-          <button onclick="iniciarFlujoCierreSemanalConPrueba()" id="btnAplicarGlobalAdmin" class="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-5 py-2.5 rounded-xl text-xs uppercase">⚡ Vista Previa y Cierre Semanal</button>
+          <button onclick="iniciarFlujoCierreSemanalConPrueba()" id="btnAplicarGlobalAdmin" class="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-5 py-2.5 rounded-xl text-xs uppercase">⚡ Vista Previa del Mensaje y Cierre Semanal</button>
         </div>
       </div>
 
@@ -275,13 +374,13 @@
     </div>
   </div>
 
-  <!-- MODAL RESUMEN Y VISTA PREVIA (SIN PDF) -->
+  <!-- MODAL PREVISUALIZACIÓN VISUAL ESTILO DISCORD + RESUMEN (SIN PDF) -->
   <div id="modalReporteAscensos" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md hidden">
     <div class="card-ems border border-pink-500/40 rounded-3xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
       <div class="flex items-center justify-between p-4 bg-zinc-900 border-b border-zinc-800">
         <div>
-          <h3 class="font-black text-white text-sm uppercase">Resumen y Vista Previa del Reporte</h3>
-          <p class="text-[11px] text-zinc-400">Solo resumen y vista previa de cómo se verá en Discord.</p>
+          <h3 class="font-black text-white text-sm uppercase">Previsualización del Mensaje del Bot y Resumen Semanal</h3>
+          <p class="text-[11px] text-zinc-400">Revisa cómo se verá exactamente en Discord antes de publicar o aplicar los cambios.</p>
         </div>
         <button onclick="cerrarModalReporte()" class="text-zinc-400 hover:text-white bg-zinc-800 w-8 h-8 rounded-full font-bold">✕</button>
       </div>
@@ -290,20 +389,45 @@
         <div id="resumenTextoReporte" class="bg-pink-950/25 border border-pink-500/30 p-3.5 rounded-2xl text-xs text-pink-100"></div>
 
         <div id="bannerConfirmacionCierre" class="hidden bg-amber-950/40 border border-amber-500/50 p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3">
-          <p class="text-xs text-zinc-300"><strong>Vista previa:</strong> aún no se han aplicado los cambios en la base de datos.</p>
-          <button onclick="confirmarYAplicarCierreDefinitivo()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-4 py-2 rounded-xl text-xs uppercase">⚡ Aplicar Cierre Definitivo</button>
+          <div class="space-y-1.5">
+            <p class="text-xs text-zinc-300"><strong>Vista previa:</strong> todavía no se han modificado las tablas ni el servidor de Discord.</p>
+            <label class="inline-flex items-center gap-2 text-xs text-emerald-300 font-bold cursor-pointer">
+              <input type="checkbox" id="chkAplicarBotEnCierre" checked class="accent-emerald-500">
+              <span>🤖 Cambiar apodos y roles automáticamente con el bot al aplicar el cierre</span>
+            </label>
+          </div>
+          <button onclick="confirmarYAplicarCierreDefinitivo()" id="btnConfirmarCierreDefinitivo" class="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-4 py-2.5 rounded-xl text-xs uppercase">⚡ Confirmar y Aplicar Cierre Definitivo</button>
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2 bg-black/50 p-3 rounded-2xl border border-zinc-800">
-          <span class="text-xs font-bold text-pink-300">Vista Previa:</span>
+          <div class="flex gap-2">
+            <button onclick="cambiarModoPreviewReporte('visual')" id="btnVerTabVisual" class="btn-origen px-3.5 py-2 rounded-xl text-xs uppercase">👁️ Vista Discord</button>
+            <button onclick="cambiarModoPreviewReporte('texto')" id="btnVerTabTexto" class="bg-zinc-800 text-zinc-300 px-3.5 py-2 rounded-xl text-xs font-bold uppercase">✏️ Editar Texto</button>
+          </div>
           <div class="flex flex-wrap gap-2">
             <button onclick="enviarReportePorWebhook('pruebas')" class="bg-amber-500 hover:bg-amber-400 text-black font-black px-4 py-2 rounded-xl text-xs uppercase">🧪 Enviar a Pruebas</button>
             <button onclick="enviarReportePorWebhook('oficial')" class="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-4 py-2 rounded-xl text-xs uppercase">🚀 Publicar Oficial</button>
-            <button onclick="copiarPlantillaDiscord()" class="btn-origen px-4 py-2 rounded-xl text-xs uppercase">📋 Copiar Vista Previa</button>
+            <button onclick="copiarPlantillaDiscord()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-black px-4 py-2 rounded-xl text-xs uppercase">📋 Copiar</button>
           </div>
         </div>
 
-        <textarea id="txtPlantillaDiscord" rows="18" class="w-full input-ems p-4 rounded-2xl font-mono-code text-xs text-zinc-200 leading-relaxed resize-y"></textarea>
+        <div id="panelPreviewVisual" class="discord-preview-box">
+          <div class="discord-msg-header">
+            <img src="/logo.png" alt="Bot" class="discord-bot-avatar">
+            <div>
+              <div class="flex items-center gap-2">
+                <strong class="text-white text-sm">Dirección EMS</strong>
+                <span class="discord-app-tag">APP</span>
+                <span class="text-[11px] text-zinc-400">Vista previa en tiempo real</span>
+              </div>
+            </div>
+          </div>
+          <div id="discordVisualPreview"></div>
+        </div>
+
+        <div id="panelPreviewTexto" class="hidden">
+          <textarea id="txtPlantillaDiscord" rows="18" oninput="renderizarPreviewVisualDesdeTexto()" class="w-full input-ems p-4 rounded-2xl font-mono-code text-xs text-zinc-200 leading-relaxed resize-y"></textarea>
+        </div>
       </div>
     </div>
   </div>

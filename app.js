@@ -5,29 +5,36 @@ let cachePagosGlobal = [];
 let cacheCensoGlobal = [];
 let cacheAscensosGlobal = [];
 let cacheDespidosGlobal = [];
+let cacheCatalogoRoles = [];
+let cacheReglasBot = [];
+let cachePreviewBot = [];
 let ultimoReporteSemanal = null;
 let debounceTimers = {};
 
-const DISCORD_ROLES_MAP = {
-  "Celador/a": "<@&1485396855419441333>",
-  "Auxiliar de Enfermería": "<@&1485396855419441333>",
-  "Enfermero": "<@&1485396487021134107>",
-  "Enfermero/a General": "<@&1485396822363996381>",
-  "Enfermero/a Especialista": "<@&1485396789086392494>",
-  "Estudiante (En Espera)": "<@&1485396051861962812>",
-  "Estudiante": "<@&1485396205126156428>",
-  "Interno/a": "<@&1485396134674301039>",
-  "Residente": "<@&1485395892700971068>",
-  "Subespecialista": "<@&1485395842599882904>",
-  "Especialista": "<@&1485395842599882904>",
-  "Supervisor": "<@&1485396737890713710>",
-  "Coordinador": "<@&1497740296463847555>",
-  "Jefe de Cirugía": "<@&1485395756264329286>",
-  "Jefa de Cirugía": "<@&1485395756264329286>",
-  "Jefe de Medicina": "<@&1485395756264329286>",
-  "Director de Enfermería": "<@&1485395756264329286>",
-  "Jefe de Formaciones": "<@&1485395756264329286>",
-  "Subdirectora": "<@&1485395756264329286>"
+const ROLE_ESCALA_CIRUGIA = '1489804255672926272';
+const ROLE_ESCALA_MEDICINA = '1485395813965238362';
+const ROLE_MIEMBRO_EMS = '1485606548364464309';
+const CANAL_DIRECCION_ID = '1495794084009349394';
+
+const FALLBACK_DISCORD_ROLES = {
+  "Auxiliar de Enfermería": "1485396855419441333",
+  "Enfermero": "1485396487021134107",
+  "Enfermero/a General": "1485396822363996381",
+  "Enfermero/a Especialista": "1485396789086392494",
+  "Estudiante": "1485396051861962812",
+  "Estudiante (En Espera)": "1485396051861962812",
+  "Interno/a": "1485396205126156428",
+  "Residente": "1485396134674301039",
+  "Subespecialista": "1485395892700971068",
+  "Especialista": "1485395842599882904",
+  "Supervisor": "1485396737890713710",
+  "Coordinador": "1497740296463847555",
+  "Jefe de Cirugía": "1485395756264329286",
+  "Jefa de Cirugía": "1485395756264329286",
+  "Jefe de Medicina": "1485395756264329286",
+  "Director de Enfermería": "1485395756264329286",
+  "Jefe de Formaciones": "1485395756264329286",
+  "Subdirectora": "1485395756264329286"
 };
 
 const LISTA_PERMISOS_MODULOS = [
@@ -38,7 +45,8 @@ const LISTA_PERMISOS_MODULOS = [
   { id: 'coordinacion', label: '🛡️ Coordinación' },
   { id: 'pagos', label: '💰 Tesorería' },
   { id: 'censo', label: '🩺 Censo' },
-  { id: 'despidos', label: '🚪 Despidos' }
+  { id: 'despidos', label: '🚪 Despidos' },
+  { id: 'botconfig', label: '🤖 Bot Roles/Apodos' }
 ];
 
 const RANGOS_EMS = [
@@ -63,11 +71,11 @@ const RANGOS_EVALUACION = [
   { id: "Enfermero", label: "『💉』Enfermero", escala: "enfermeria" },
   { id: "Enfermero/a General", label: "『💉』Enfermero/a General", escala: "enfermeria" },
   { id: "Enfermero/a Especialista", label: "『🧵』Enfermero/a Especialista", escala: "enfermeria" },
-  { id: "Estudiante", label: "『📗』Estudiante", escala: "medica" },
+  { id: "Estudiante", label: "『📘』Estudiante", escala: "medica" },
   { id: "Interno/a", label: "『📝』Interno/a", escala: "medica" },
   { id: "Residente", label: "『📚』Residente", escala: "medica" },
   { id: "Subespecialista", label: "『🔬』Subespecialista", escala: "medica" },
-  { id: "Especialista", label: "『🥼』Especialista", escala: "medica" }
+  { id: "Especialista", label: "『🩺』Especialista", escala: "medica" }
 ];
 
 const TODOS_LOS_RANGOS = [
@@ -126,9 +134,47 @@ const Notif = {
   }
 };
 
+function escHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 function obtenerNombreServidorDiscord(u) {
   if (!u) return 'Usuario';
   return (u.discord_nick && u.discord_nick.trim()) || (u.nombre && u.nombre.trim()) || u.discord_username || u.usuario || 'Usuario';
+}
+
+function obtenerReglaBot(rango) {
+  const limpio = String(rango || '').replace(/\s*\((En Espera|Cirugía|Medicina|Bajar|Doble)\)/gi, '').trim();
+  return cacheReglasBot.find(r => r.rango.toLowerCase() === limpio.toLowerCase()) || null;
+}
+
+function obtenerRoleIdPorRango(rango) {
+  const regla = obtenerReglaBot(rango);
+  if (regla && regla.role_id) return regla.role_id;
+  const limpio = String(rango || '').replace(/\s*\((En Espera|Cirugía|Medicina|Bajar|Doble)\)/gi, '').trim();
+  return FALLBACK_DISCORD_ROLES[rango] || FALLBACK_DISCORD_ROLES[limpio] || '';
+}
+
+function obtenerMencionRolPorRango(rango) {
+  const id = obtenerRoleIdPorRango(rango);
+  return id ? `<@&${id}>` : `**${rango}**`;
+}
+
+function construirApodoPreview(nombreBase, prefijo) {
+  const sinPrefijo = String(nombreBase || 'Nombre Apellido').replace(/^(\s*\[[^\]]*\]\s*)+/, '').trim() || 'Nombre Apellido';
+  const p = String(prefijo || '').trim();
+  if (!p) return sinPrefijo.slice(0, 32);
+  return `${p} ${sinPrefijo}`.trim().slice(0, 32);
+}
+
+function obtenerInfoRolCatalogo(roleId) {
+  const idClean = String(roleId || '').replace(/\D/g, '');
+  if (!idClean) return null;
+  return cacheCatalogoRoles.find(r => r.role_id === idClean) || { nombre: `Rol ${idClean.slice(-4)}`, role_id: idClean, color: '#f472b6' };
 }
 
 async function apiFetch(url, options = {}) {
@@ -136,11 +182,11 @@ async function apiFetch(url, options = {}) {
     const headers = { ...(options.headers || {}) };
     if (tokenSesion) headers.Authorization = `Bearer ${tokenSesion}`;
     const res = await fetch(url, { ...options, headers });
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     return await res.json();
   } catch (error) {
     console.error("Error en " + url, error);
-    return [];
+    return null;
   }
 }
 
@@ -170,20 +216,14 @@ async function apiDelete(url) {
     tokenSesion = t;
     localStorage.setItem('ems_discord_token', t);
   }
-  if (errMsg) {
-    setTimeout(() => Notif.error(errMsg, "Error de Discord"), 150);
-  }
-  if (t || errMsg) {
-    history.replaceState(null, '', window.location.pathname);
-  }
+  if (errMsg) setTimeout(() => Notif.error(errMsg, "Error de Discord"), 150);
+  if (t || errMsg) history.replaceState(null, '', window.location.pathname);
 })();
 
 async function restaurarSesionDiscord() {
   if (!tokenSesion) return;
   try {
-    const res = await fetch('/api/auth/discord/me', {
-      headers: { Authorization: `Bearer ${tokenSesion}` }
-    });
+    const res = await fetch('/api/auth/discord/me', { headers: { Authorization: `Bearer ${tokenSesion}` } });
     if (!res.ok) {
       localStorage.removeItem('ems_discord_token');
       tokenSesion = null;
@@ -342,56 +382,63 @@ function obtenerClaseSemaforoDesempeno(desempeno) {
   return 'semaforo-horas-verde';
 }
 
+function etiquetaConPrefijo(rangoId, labelBase) {
+  const regla = obtenerReglaBot(rangoId);
+  if (regla && regla.prefijo) return `${regla.prefijo} ${labelBase}`;
+  return labelBase;
+}
+
 function generarOpcionesPostular(rangoActual, examenRealizado, jefaturaActual, postularSeleccionado) {
   let lista = [];
   if (jefaturaActual === 'enfermeria') {
-    lista = [...RANGOS_ESCALA_BASICA, ...RANGOS_ESCALA_ENFERMERIA];
+    lista = [...RANGOS_ESCALA_BASICA, ...RANGOS_ESCALA_ENFERMERIA].map(r => ({ id: r.id, label: etiquetaConPrefijo(r.id, r.label) }));
     if (rangoActual === 'Estudiante' || rangoActual === 'Interno/a') {
       lista.push(
-        { id: `${rangoActual} (En Espera)`, label: `『📗』${rangoActual} ➔ Mantener en Espera` },
-        { id: `${rangoActual} (Cirugía)`, label: `『📗』${rangoActual} ➔ Asignar a Cirugía` },
-        { id: `${rangoActual} (Medicina)`, label: `『📗』${rangoActual} ➔ Asignar a Medicina` }
+        { id: `${rangoActual} (En Espera)`, label: `『📘』${rangoActual} ➔ Mantener en Espera` },
+        { id: `${rangoActual} (Cirugía)`, label: `『📘』${rangoActual} ➔ Asignar a Cirugía` },
+        { id: `${rangoActual} (Medicina)`, label: `『📘』${rangoActual} ➔ Asignar a Medicina` }
       );
     }
     if (['Enfermero/a Especialista', 'Enfermero/a General', 'Enfermero'].includes(rangoActual)) {
       lista.push(
-        { id: "Estudiante (En Espera)", label: "『📗』Estudiante ➔ En Espera de Rama" },
-        { id: "Interno/a (En Espera)", label: "『📝』Interno/a ➔ En Espera de Rama (Doble)" },
-        { id: "Estudiante (Cirugía)", label: "『📗』Estudiante ➔ Cirugía" },
-        { id: "Interno/a (Cirugía)", label: "『📝』Interno/a ➔ Cirugía (Doble)" },
-        { id: "Estudiante (Medicina)", label: "『📗』Estudiante ➔ Medicina" },
-        { id: "Interno/a (Medicina)", label: "『📝』Interno/a ➔ Medicina (Doble)" }
+        { id: "Estudiante (En Espera)", label: "[EST] 『📘』Estudiante ➔ En Espera de Rama" },
+        { id: "Interno/a (En Espera)", label: "[INT] 『📝』Interno/a ➔ En Espera de Rama (Doble)" },
+        { id: "Estudiante (Cirugía)", label: "[EST] 『📘』Estudiante ➔ Cirugía" },
+        { id: "Interno/a (Cirugía)", label: "[INT] 『📝』Interno/a ➔ Cirugía (Doble)" },
+        { id: "Estudiante (Medicina)", label: "[EST] 『📘』Estudiante ➔ Medicina" },
+        { id: "Interno/a (Medicina)", label: "[INT] 『📝』Interno/a ➔ Medicina (Doble)" }
       );
     }
   } else {
-    lista = RANGOS_EVALUACION.filter(r => r.escala === 'medica');
+    lista = RANGOS_EVALUACION.filter(r => r.escala === 'medica').map(r => ({ id: r.id, label: etiquetaConPrefijo(r.id, r.label) }));
     lista.push(
-      { id: "Supervisor", label: "🛡️ Supervisor ➔ Mover a Coordinación" },
-      { id: "Coordinador", label: "👑 Coordinador ➔ Mover a Coordinación" },
-      { id: "Jefe de Cirugía", label: "🥼✂️ Ascender a Jefe de Cirugía (Jefatura)" },
-      { id: "Jefa de Cirugía", label: "🥼✂️ Ascender a Jefa de Cirugía (Jefatura)" },
-      { id: "Jefe de Medicina", label: "🥼💊 Ascender a Jefe de Medicina (Jefatura)" },
-      { id: "Director de Enfermería", label: "🥼💉 Ascender a Director de Enfermería (Jefatura)" },
-      { id: "Jefe de Formaciones", label: "🥼📚 Ascender a Jefe de Formaciones (Jefatura)" },
-      { id: "Subdirectora", label: "🩺🏢 Ascender a Subdirectora (Dirección)" },
-      { id: "Enfermero/a Especialista (Bajar)", label: "『🧵』Bajar a Enfermería Especialista" },
-      { id: "Celador/a (Bajar)", label: "『👀』Bajar a Escala Básica" }
+      { id: "Supervisor", label: "[SUP] 🛡️ Supervisor ➔ Coordinación" },
+      { id: "Coordinador", label: "[COORD] 👑 Coordinador ➔ Coordinación" },
+      { id: "Jefe de Cirugía", label: "[JFA] 🥼✂️ Jefe de Cirugía" },
+      { id: "Jefa de Cirugía", label: "[JFA] 🥼✂️ Jefa de Cirugía" },
+      { id: "Jefe de Medicina", label: "[JFA] 🥼💊 Jefe de Medicina" },
+      { id: "Director de Enfermería", label: "[JFA] 🥼💉 Director de Enfermería" },
+      { id: "Jefe de Formaciones", label: "[JFA] 🥼📚 Jefe de Formaciones" },
+      { id: "Subdirectora", label: "[JFA] 🩺🏢 Subdirectora" },
+      { id: "Enfermero/a Especialista (Bajar)", label: "[ENF.E] 『🧵』Bajar a Enfermería Especialista" },
+      { id: "Celador/a (Bajar)", label: "[Celador] 『👀』Bajar a Escala Básica" }
     );
   }
   if (!lista.some(r => r.id === postularSeleccionado) && postularSeleccionado) {
     lista.push({ id: postularSeleccionado, label: postularSeleccionado });
   }
-  return lista.map(r => `<option value="${r.id}" ${r.id === postularSeleccionado ? 'selected' : ''}>${r.label}</option>`).join('');
+  return lista.map(r => `<option value="${escHtml(r.id)}" ${r.id === postularSeleccionado ? 'selected' : ''}>${escHtml(r.label)}</option>`).join('');
 }
 
 function generarOpcionesActual(jefaturaActual, actualSeleccionado) {
-  const lista = jefaturaActual === 'enfermeria'
-    ? [...RANGOS_ESCALA_BASICA, ...RANGOS_ESCALA_ENFERMERIA, { id: "Estudiante", label: "『📗』Estudiante (En Espera)" }, { id: "Interno/a", label: "『📝』Interno/a (En Espera)" }]
+  const base = jefaturaActual === 'enfermeria'
+    ? [...RANGOS_ESCALA_BASICA, ...RANGOS_ESCALA_ENFERMERIA, { id: "Estudiante", label: "『📘』Estudiante (En Espera)" }, { id: "Interno/a", label: "『📝』Interno/a (En Espera)" }]
     : RANGOS_EVALUACION.filter(r => r.escala === 'medica');
+  const lista = base.map(r => ({ id: r.id, label: etiquetaConPrefijo(r.id, r.label) }));
   if (!lista.some(r => r.id === actualSeleccionado) && actualSeleccionado) {
     lista.push({ id: actualSeleccionado, label: actualSeleccionado });
   }
-  return lista.map(r => `<option value="${r.id}" ${r.id === actualSeleccionado ? 'selected' : ''}>${r.label}</option>`).join('');
+  return lista.map(r => `<option value="${escHtml(r.id)}" ${r.id === actualSeleccionado ? 'selected' : ''}>${escHtml(r.label)}</option>`).join('');
 }
 
 function renderizarFilaEvaluacion(r, index, jefaturaId, colorTexto) {
@@ -409,15 +456,20 @@ function renderizarFilaEvaluacion(r, index, jefaturaId, colorTexto) {
   const esLimbo = (r.rango_actual === 'Estudiante' || r.rango_actual === 'Interno/a') && jefaturaId === 'enfermeria';
   const claseFilaGlobal = esLimbo ? 'fluid-row fila-limbo transition' : (esExamenPendiente ? 'fluid-row fila-ascenso-condicionado transition' : 'fluid-row hover:bg-zinc-900/60 transition');
 
+  const rangoDestinoLimpio = String(r.rango_postular || r.rango_actual || '').replace(/\s*\((En Espera|Cirugía|Medicina|Bajar|Doble)\)/gi, '').trim();
+  const salto = (JERARQUIA_MENOR_A_MAYOR[rangoDestinoLimpio] || 0) - (JERARQUIA_MENOR_A_MAYOR[r.rango_actual] || 0);
+  const badgeSalto = salto >= 2 ? `<span class="text-[10px] font-black px-1.5 py-0.5 rounded bg-pink-500/30 text-pink-200 border border-pink-400/50">X${salto}</span>` : '';
+
   return `
     <tr class="${claseFilaGlobal}">
       <td class="fluid-td text-center font-mono-code font-bold text-zinc-500">${index + 1}</td>
       <td class="fluid-td font-mono-code text-zinc-400">
-        <input type="text" value="${r.discord_id || 'N/A'}" oninput="this.value = this.value.replace(/[^0-9]/g, '')" onblur="editarCampo(${r.id}, 'discord_id', this.value)" class="cell-input font-mono-code text-xs">
+        <input type="text" value="${escHtml(r.discord_id || 'N/A')}" oninput="this.value = this.value.replace(/[^0-9]/g, '')" onblur="editarCampo(${r.id}, 'discord_id', this.value)" class="cell-input font-mono-code text-xs">
       </td>
       <td class="fluid-td font-semibold text-white">
         <div class="flex items-center gap-1.5 flex-wrap">
-          <input type="text" value="${r.nombre}" onblur="editarCampo(${r.id}, 'nombre', this.value)" class="cell-input font-bold text-white text-sm flex-1">
+          <input type="text" value="${escHtml(r.nombre)}" onblur="editarCampo(${r.id}, 'nombre', this.value)" class="cell-input font-bold text-white text-sm flex-1">
+          ${badgeSalto}
           ${esLimbo ? `<span class="text-indigo-300 text-[10px] font-black px-1.5 py-0.5 rounded bg-indigo-500/25 border border-indigo-400/50">⏳ Espera Rama</span>` : ''}
           ${esExamenPendiente ? `<span class="text-orange-400 text-xs" title="Condicionado a Examen">⚠️</span>` : ''}
           ${prueba.enPrueba ? `<span class="text-amber-400 text-xs" title="Día ${prueba.diasPasados}/4">⏳ D${prueba.diasPasados}</span>` : ''}
@@ -446,7 +498,7 @@ function renderizarFilaEvaluacion(r, index, jefaturaId, colorTexto) {
         ${infoWarn ? `<div class="mt-1"><span class="text-[10px] font-mono-code font-bold text-amber-200 bg-black/50 px-1.5 py-0.5 rounded border border-amber-400/40">${infoWarn.textoCorto}</span></div>` : ''}
       </td>
       <td class="fluid-td text-center">
-        <input type="text" value="${r.horas_semana || ''}" placeholder="00:00 HRS" oninput="this.value = this.value.replace(/[^0-9:]/g, '')" onblur="editarCampo(${r.id}, 'horas_semana', this.value)" class="cell-input text-center font-mono-code font-black rounded-lg py-1 px-2 ${semaforoCasilla}">
+        <input type="text" value="${escHtml(r.horas_semana || '')}" placeholder="00:00 HRS" oninput="this.value = this.value.replace(/[^0-9:]/g, '')" onblur="editarCampo(${r.id}, 'horas_semana', this.value)" class="cell-input text-center font-mono-code font-black rounded-lg py-1 px-2 ${semaforoCasilla}">
       </td>
       ${esEnfermeria ? `
       <td class="fluid-td text-center">
@@ -457,10 +509,10 @@ function renderizarFilaEvaluacion(r, index, jefaturaId, colorTexto) {
         </select>
       </td>` : ''}
       <td class="fluid-td text-center">
-        <input type="date" value="${r.fecha_ingreso || ''}" max="${maxFecha}" onchange="editarCampo(${r.id}, 'fecha_ingreso', this.value)" class="cell-input text-center font-mono-code text-xs text-zinc-300">
+        <input type="date" value="${escHtml(r.fecha_ingreso || '')}" max="${maxFecha}" onchange="editarCampo(${r.id}, 'fecha_ingreso', this.value)" class="cell-input text-center font-mono-code text-xs text-zinc-300">
       </td>
       <td class="fluid-td">
-        <textarea rows="2" onblur="editarCampo(${r.id}, 'descripcion', this.value)" class="cell-input text-zinc-300 text-xs resize-y min-h-[45px] bg-black/40 border border-zinc-800 rounded-lg p-2">${r.descripcion || ''}</textarea>
+        <textarea rows="2" onblur="editarCampo(${r.id}, 'descripcion', this.value)" class="cell-input text-zinc-300 text-xs resize-y min-h-[45px] bg-black/40 border border-zinc-800 rounded-lg p-2">${escHtml(r.descripcion || '')}</textarea>
       </td>
       <td class="fluid-td text-right">
         <button onclick="eliminarRegistro(${r.id})" class="text-rose-400 hover:text-rose-300 font-bold bg-rose-500/10 px-2.5 py-1 rounded text-xs">Eliminar</button>
@@ -517,13 +569,13 @@ function inicializarEstructuraHtml() {
             <div class="space-y-6 pt-2">
               <div class="rounded-2xl border border-zinc-800 overflow-hidden">
                 <table class="fluid-table">
-                  <thead><tr class="bg-emerald-950/60 text-emerald-200"><th class="fluid-th text-center w-12">#</th><th class="fluid-th w-36">DISCORD</th><th class="fluid-th w-1/4">NOMBRE</th><th class="fluid-th w-48">RANGO</th><th class="fluid-th w-52">POSTULAR</th><th class="fluid-th text-center w-36">ESTADO</th><th class="fluid-th text-center w-36">WARNS</th><th class="fluid-th text-center w-36">HORAS</th><th class="fluid-th text-center w-32">EXAMEN</th><th class="fluid-th text-center w-32">INGRESO</th><th class="fluid-th w-1/4">NOTAS</th><th class="fluid-th text-right w-20">ACCIÓN</th></tr></thead>
+                  <thead><tr class="bg-emerald-950/60 text-emerald-200"><th class="fluid-th text-center w-12">#</th><th class="fluid-th w-36">DISCORD</th><th class="fluid-th w-1/4">NOMBRE</th><th class="fluid-th w-52">ROL ACTUAL</th><th class="fluid-th w-56">ROL DESTINO</th><th class="fluid-th text-center w-36">ESTADO</th><th class="fluid-th text-center w-36">WARNS</th><th class="fluid-th text-center w-36">HORAS</th><th class="fluid-th text-center w-32">EXAMEN</th><th class="fluid-th text-center w-32">INGRESO</th><th class="fluid-th w-1/4">NOTAS</th><th class="fluid-th text-right w-20">ACCIÓN</th></tr></thead>
                   <tbody id="cuerpoTabla_enfermeria_basica"></tbody>
                 </table>
               </div>
               <div class="rounded-2xl border border-zinc-800 overflow-hidden">
                 <table class="fluid-table">
-                  <thead><tr class="bg-teal-950/60 text-teal-200"><th class="fluid-th text-center w-12">#</th><th class="fluid-th w-36">DISCORD</th><th class="fluid-th w-1/4">NOMBRE</th><th class="fluid-th w-48">RANGO</th><th class="fluid-th w-52">POSTULAR</th><th class="fluid-th text-center w-36">ESTADO</th><th class="fluid-th text-center w-36">WARNS</th><th class="fluid-th text-center w-36">HORAS</th><th class="fluid-th text-center w-32">EXAMEN</th><th class="fluid-th text-center w-32">INGRESO</th><th class="fluid-th w-1/4">NOTAS</th><th class="fluid-th text-right w-20">ACCIÓN</th></tr></thead>
+                  <thead><tr class="bg-teal-950/60 text-teal-200"><th class="fluid-th text-center w-12">#</th><th class="fluid-th w-36">DISCORD</th><th class="fluid-th w-1/4">NOMBRE</th><th class="fluid-th w-52">ROL ACTUAL</th><th class="fluid-th w-56">ROL DESTINO</th><th class="fluid-th text-center w-36">ESTADO</th><th class="fluid-th text-center w-36">WARNS</th><th class="fluid-th text-center w-36">HORAS</th><th class="fluid-th text-center w-32">EXAMEN</th><th class="fluid-th text-center w-32">INGRESO</th><th class="fluid-th w-1/4">NOTAS</th><th class="fluid-th text-right w-20">ACCIÓN</th></tr></thead>
                   <tbody id="cuerpoTabla_enfermeria_general"></tbody>
                 </table>
               </div>
@@ -531,7 +583,7 @@ function inicializarEstructuraHtml() {
           ` : `
             <div class="rounded-2xl border border-zinc-800 overflow-hidden">
               <table class="fluid-table">
-                <thead><tr class="${j.colorHeader}"><th class="fluid-th text-center w-12">#</th><th class="fluid-th w-36">DISCORD</th><th class="fluid-th w-1/4">NOMBRE</th><th class="fluid-th w-48">RANGO</th><th class="fluid-th w-52">POSTULAR</th><th class="fluid-th text-center w-36">ESTADO</th><th class="fluid-th text-center w-36">WARNS</th><th class="fluid-th text-center w-36">HORAS</th><th class="fluid-th text-center w-32">INGRESO</th><th class="fluid-th w-1/4">NOTAS</th><th class="fluid-th text-right w-20">ACCIÓN</th></tr></thead>
+                <thead><tr class="${j.colorHeader}"><th class="fluid-th text-center w-12">#</th><th class="fluid-th w-36">DISCORD</th><th class="fluid-th w-1/4">NOMBRE</th><th class="fluid-th w-52">ROL ACTUAL</th><th class="fluid-th w-56">ROL DESTINO</th><th class="fluid-th text-center w-36">ESTADO</th><th class="fluid-th text-center w-36">WARNS</th><th class="fluid-th text-center w-36">HORAS</th><th class="fluid-th text-center w-32">INGRESO</th><th class="fluid-th w-1/4">NOTAS</th><th class="fluid-th text-right w-20">ACCIÓN</th></tr></thead>
                 <tbody id="cuerpoTabla_${j.id}"></tbody>
               </table>
             </div>
@@ -560,7 +612,7 @@ function actualizarUIUsuario() {
     document.getElementById('seccion-pendiente').classList.remove('hidden');
     document.getElementById('lblUsuarioPendiente').innerText = `${nombreSrv} (${usuarioActual.discord_id})`;
     document.getElementById('userInfo').innerHTML = `
-      <span class="text-white font-bold">${nombreSrv}</span>
+      <span class="text-white font-bold">${escHtml(nombreSrv)}</span>
       <span class="bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded-lg text-[10px] font-black uppercase">Pendiente</span>
       <button onclick="cerrarSesionDiscord()" class="text-rose-400 font-bold ml-2">Salir</button>
     `;
@@ -572,13 +624,13 @@ function actualizarUIUsuario() {
   nav.classList.remove('hidden');
 
   const avatarHtml = usuarioActual.avatar_url
-    ? `<img src="${usuarioActual.avatar_url}" alt="Avatar" class="w-7 h-7 rounded-full border border-pink-400/50 object-cover">`
+    ? `<img src="${escHtml(usuarioActual.avatar_url)}" alt="Avatar" class="w-7 h-7 rounded-full border border-pink-400/50 object-cover">`
     : '';
 
   document.getElementById('userInfo').innerHTML = `
     <div class="flex items-center gap-2 bg-black/50 px-3 py-1 rounded-2xl border border-zinc-800">
       ${avatarHtml}
-      <span class="text-white font-bold">${nombreSrv}</span>
+      <span class="text-white font-bold">${escHtml(nombreSrv)}</span>
       ${obtenerBadgeRango(usuarioActual.rango)}
     </div>
     <button onclick="abrirModalMiPerfil()" class="bg-zinc-800 hover:bg-zinc-700 text-pink-300 px-3 py-1 rounded-xl font-bold text-xs border border-pink-500/30">👤 Mi Perfil</button>
@@ -598,25 +650,29 @@ function actualizarUIUsuario() {
   if (tienePermisoModulo('pagos')) agregarBtn('pagos', '💰 TESORERÍA & PAGOS', 'text-emerald-400');
   if (tienePermisoModulo('censo')) agregarBtn('censo', '🩺 CENSO GENERAL', 'text-rose-400');
   if (tienePermisoModulo('despidos')) agregarBtn('despidos', '🚪 HISTORIAL DESPIDOS', 'text-red-400');
+  if (tienePermisoModulo('botconfig')) agregarBtn('botconfig', '🤖 BOT APODOS Y ROLES', 'text-indigo-300');
   if (esDirector()) agregarBtn('admin', '⚙️ PANEL CUENTAS', 'text-red-400');
 
   nav.innerHTML = htmlNav;
 
-  cargarTablas();
-  cargarFormaciones();
-  cargarLimboFormaciones();
-  cargarCoordinacion();
-  cargarEstadosTablasListas();
-  cargarCensoGeneral();
-  cargarDespidos();
-  if (tieneAccesoTesoreria()) cargarPagos();
-  if (primeraPestana) cambiarPestana(primeraPestana);
+  cargarConfigBot().then(() => {
+    cargarTablas();
+    cargarFormaciones();
+    cargarLimboFormaciones();
+    cargarCoordinacion();
+    cargarEstadosTablasListas();
+    cargarCensoGeneral();
+    cargarDespidos();
+    if (tieneAccesoTesoreria()) cargarPagos();
+    if (tienePermisoModulo('botconfig')) cargarPreviewCambiosBot();
+  });
 
+  if (primeraPestana) cambiarPestana(primeraPestana);
   socket.emit('user_connected', usuarioActual);
 }
 
 function cambiarPestana(pestana) {
-  const todas = [...JEFATURAS.map(j => j.id), 'formaciones', 'coordinacion', 'pagos', 'censo', 'despidos', 'admin'];
+  const todas = [...JEFATURAS.map(j => j.id), 'formaciones', 'coordinacion', 'pagos', 'censo', 'despidos', 'botconfig', 'admin'];
   todas.forEach(p => {
     const sec = document.getElementById(`seccion-${p}`);
     if (sec) { sec.classList.add('hidden'); sec.classList.remove('tab-animada'); }
@@ -634,6 +690,7 @@ function cambiarPestana(pestana) {
   if (pestana === 'pagos' && tieneAccesoTesoreria()) cargarPagos();
   if (pestana === 'censo') cargarCensoGeneral();
   if (pestana === 'despidos') cargarDespidos();
+  if (pestana === 'botconfig') { cargarConfigBot().then(cargarPreviewCambiosBot); }
   if (pestana === 'admin') { cargarGestionAdmin(); cargarWebhookConfig(); }
 }
 
@@ -644,17 +701,221 @@ async function abrirModalMiPerfil() {
     title: '👤 Perfil Guardado de Discord',
     html: `
       <div class="text-left space-y-2.5 mt-3 text-sm bg-black/40 p-5 rounded-2xl border border-zinc-800">
-        <p><strong class="text-pink-400">Nombre en Servidor Discord:</strong> <span class="text-white font-bold">${nombreSrv}</span></p>
-        <p><strong class="text-pink-400">Usuario Discord:</strong> <span class="text-zinc-300 font-mono-code">@${usuarioActual.discord_username || usuarioActual.usuario}</span></p>
-        <p><strong class="text-pink-400">Discord ID:</strong> <span class="text-zinc-300 font-mono-code">${usuarioActual.discord_id}</span></p>
-        <p><strong class="text-pink-400">Rango Asignado:</strong> <span class="text-white">${usuarioActual.rango}</span></p>
-        <p><strong class="text-pink-400">Permisos Extra:</strong> <span class="text-indigo-300">${usuarioActual.permisos_custom || 'Estándar por rango'}</span></p>
+        <p><strong class="text-pink-400">Nombre en Servidor Discord:</strong> <span class="text-white font-bold">${escHtml(nombreSrv)}</span></p>
+        <p><strong class="text-pink-400">Usuario Discord:</strong> <span class="text-zinc-300 font-mono-code">@${escHtml(usuarioActual.discord_username || usuarioActual.usuario)}</span></p>
+        <p><strong class="text-pink-400">Discord ID:</strong> <span class="text-zinc-300 font-mono-code">${escHtml(usuarioActual.discord_id)}</span></p>
+        <p><strong class="text-pink-400">Rango Asignado:</strong> <span class="text-white">${escHtml(usuarioActual.rango)}</span></p>
+        <p><strong class="text-pink-400">Permisos Extra:</strong> <span class="text-indigo-300">${escHtml(usuarioActual.permisos_custom || 'Estándar por rango')}</span></p>
       </div>
     `,
     customClass: { popup: 'swal-dark-ems' },
     confirmButtonColor: '#ec4899'
   });
 }
+
+// =========================================================================
+// APARTADO: CATÁLOGO DE ROLES, PREFIJOS DE APODO Y PREVISUALIZACIÓN DEL BOT
+// =========================================================================
+
+async function cargarConfigBot() {
+  const data = await apiFetch('/api/bot/config');
+  if (!data) return;
+  cacheCatalogoRoles = Array.isArray(data.catalogo) ? data.catalogo : [];
+  cacheReglasBot = Array.isArray(data.reglas) ? data.reglas : [];
+  renderizarCatalogoRoles();
+  renderizarTablaReglasBot();
+}
+
+function renderizarCatalogoRoles() {
+  const cont = document.getElementById('listaCatalogoRoles');
+  if (!cont) return;
+  if (!cacheCatalogoRoles.length) {
+    cont.innerHTML = '<span class="text-xs text-zinc-500 italic">Sin roles en el catálogo. Agrega uno arriba.</span>';
+    return;
+  }
+  cont.innerHTML = cacheCatalogoRoles.map(r => `
+    <div class="role-chip-preview" style="border-color:${escHtml(r.color)}55;">
+      <span class="w-2.5 h-2.5 rounded-full" style="background:${escHtml(r.color)};"></span>
+      <span style="color:${escHtml(r.color)};">${escHtml(r.nombre)}</span>
+      <span class="font-mono-code text-[10px] text-zinc-400">(${escHtml(r.role_id)})</span>
+      <button onclick="eliminarRolCatalogo(${r.id})" title="Quitar del catálogo" class="text-rose-400 hover:text-rose-300 font-black ml-1">✕</button>
+    </div>
+  `).join('');
+}
+
+async function agregarRolCatalogo() {
+  const nombre = (document.getElementById('catRolNombre')?.value || '').trim();
+  const role_id = (document.getElementById('catRolId')?.value || '').replace(/[^0-9]/g, '');
+  const categoria = document.getElementById('catRolCategoria')?.value || 'rango';
+  const color = document.getElementById('catRolColor')?.value || '#f472b6';
+
+  if (!nombre || !role_id) return Notif.error("Escribe el nombre del rol y su ID numérico de Discord.");
+  const resp = await apiPost('/api/bot/catalogo', { nombre, role_id, categoria, color });
+  const data = await resp.json().catch(() => ({}));
+  if (resp.ok) {
+    document.getElementById('catRolNombre').value = '';
+    document.getElementById('catRolId').value = '';
+    await cargarConfigBot();
+    Notif.exito("Rol agregado al catálogo. Ya puedes seleccionarlo en cualquier ascenso.");
+  } else {
+    Notif.error(data.error || "No se pudo agregar el rol.");
+  }
+}
+
+async function eliminarRolCatalogo(id) {
+  if (!(await Notif.confirmar("¿Eliminar este rol del catálogo?", "Podrás volver a agregarlo cuando quieras."))) return;
+  await apiDelete(`/api/bot/catalogo/${id}`);
+  await cargarConfigBot();
+}
+
+function renderizarTablaReglasBot() {
+  const tbody = document.getElementById('cuerpoTablaConfigBot');
+  if (!tbody) return;
+  if (!cacheReglasBot.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-zinc-500 italic">Cargando reglas...</td></tr>`;
+    return;
+  }
+
+  const opcionesRol = (selId) => {
+    const base = `<option value="">-- Sin rol asignado --</option>`;
+    return base + cacheCatalogoRoles.map(r => `<option value="${escHtml(r.role_id)}" ${r.role_id === selId ? 'selected' : ''}>${escHtml(r.nombre)} (${escHtml(r.role_id)})</option>`).join('');
+  };
+
+  tbody.innerHTML = cacheReglasBot.map((regla, idx) => {
+    const extrasActivos = (regla.roles_extra_ids || '').split(',').map(s => s.trim()).filter(Boolean);
+    const checksExtra = cacheCatalogoRoles.filter(r => r.role_id !== regla.role_id).map(r => `
+      <label class="inline-flex items-center gap-1 bg-black/50 border border-zinc-800 px-2 py-0.5 rounded-lg text-[10px] cursor-pointer">
+        <input type="checkbox" class="chk-extra-bot-${idx} accent-pink-500" value="${escHtml(r.role_id)}" ${extrasActivos.includes(r.role_id) ? 'checked' : ''}>
+        <span style="color:${escHtml(r.color)};">${escHtml(r.nombre)}</span>
+      </label>
+    `).join('');
+
+    const ejemploApodo = construirApodoPreview('Mark Guerrero', regla.prefijo);
+    return `
+      <tr class="fluid-row">
+        <td class="fluid-td font-bold text-white text-xs">${escHtml(regla.rango)}</td>
+        <td class="fluid-td">
+          <input type="text" id="botPrefijo-${idx}" value="${escHtml(regla.prefijo || '')}" placeholder="[AUX]"
+                 oninput="actualizarEjemploApodo(${idx})"
+                 class="input-ems px-2.5 py-1.5 rounded-xl font-mono-code font-bold text-amber-300 text-xs w-full">
+        </td>
+        <td class="fluid-td font-mono-code text-xs text-emerald-300" id="botEjemplo-${idx}">${escHtml(ejemploApodo)}</td>
+        <td class="fluid-td">
+          <select id="botRoleSel-${idx}" class="input-ems px-2.5 py-1.5 rounded-xl text-xs font-bold text-pink-200 w-full">
+            ${opcionesRol(regla.role_id || '')}
+          </select>
+        </td>
+        <td class="fluid-td">
+          <div class="flex flex-wrap gap-1 max-h-20 overflow-y-auto">${checksExtra || '<span class="text-zinc-500 text-[10px]">Agrega roles al catálogo</span>'}</div>
+        </td>
+        <td class="fluid-td text-right">
+          <button onclick="guardarReglaBot(${idx}, '${escHtml(regla.rango).replace(/'/g, "\\'")}')" class="btn-origen px-3 py-1.5 rounded-xl text-xs">Guardar</button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function actualizarEjemploApodo(idx) {
+  const pref = document.getElementById(`botPrefijo-${idx}`)?.value || '';
+  const el = document.getElementById(`botEjemplo-${idx}`);
+  if (el) el.innerText = construirApodoPreview('Mark Guerrero', pref);
+}
+
+async function guardarReglaBot(idx, rango) {
+  const prefijo = (document.getElementById(`botPrefijo-${idx}`)?.value || '').trim();
+  const role_id = (document.getElementById(`botRoleSel-${idx}`)?.value || '').trim();
+  const roles_extra_ids = Array.from(document.querySelectorAll(`.chk-extra-bot-${idx}:checked`)).map(c => c.value).join(',');
+
+  const resp = await apiPut(`/api/bot/reglas/${encodeURIComponent(rango)}`, { prefijo, role_id, roles_extra_ids });
+  const data = await resp.json().catch(() => ({}));
+  if (resp.ok) {
+    await cargarConfigBot();
+    cargarTablas();
+    cargarPreviewCambiosBot();
+    Notif.exito(`Regla guardada para ${rango} (${prefijo || 'sin prefijo'}).`);
+  } else {
+    Notif.error(data.error || "No se pudo guardar la regla.");
+  }
+}
+
+async function cargarPreviewCambiosBot() {
+  const tbody = document.getElementById('cuerpoTablaPreviewBot');
+  const countEl = document.getElementById('countCambiosBot');
+  if (tbody) tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-zinc-400 text-xs">Consultando apodos actuales en Discord...</td></tr>`;
+
+  const data = await apiFetch('/api/bot/preview-cambios');
+  cachePreviewBot = Array.isArray(data?.cambios) ? data.cambios : [];
+  if (countEl) countEl.innerText = cachePreviewBot.length;
+
+  if (!tbody) return;
+  if (!cachePreviewBot.length) {
+    tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-zinc-500 italic text-xs">No hay ascensos o descensos pendientes seleccionados en las tablas.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = cachePreviewBot.map(c => {
+    const rolesPutHtml = (c.roles_agregar || []).map(rid => {
+      const info = obtenerInfoRolCatalogo(rid);
+      return `<span class="role-chip-preview" style="color:${escHtml(info?.color || '#86efac')};">+ ${escHtml(info?.nombre || rid)}</span>`;
+    }).join(' ') || '<span class="text-zinc-500 text-xs">Ninguno</span>';
+
+    const rolesDelHtml = (c.roles_quitar || []).map(rid => {
+      const info = obtenerInfoRolCatalogo(rid);
+      return `<span class="role-chip-preview text-rose-300">- ${escHtml(info?.nombre || rid)}</span>`;
+    }).join(' ') || '<span class="text-zinc-500 text-xs">Ninguno</span>';
+
+    const saltoTag = c.salto >= 2 ? `<span class="text-[10px] font-black bg-pink-500/30 text-pink-200 px-1.5 py-0.5 rounded ml-1">X${c.salto}</span>` : '';
+    const sinIdTag = !c.tiene_discord_valido ? `<span class="text-[10px] text-amber-300 block">⚠️ Sin Discord ID</span>` : '';
+
+    return `
+      <tr class="fluid-row">
+        <td class="fluid-td font-mono-code text-xs text-zinc-300">${escHtml(c.discord_id || 'N/A')}${sinIdTag}</td>
+        <td class="fluid-td text-xs">
+          <span class="text-zinc-400">${escHtml(c.rango_anterior)}</span>
+          <span class="text-pink-400 font-black mx-1">➔</span>
+          <strong class="text-white">${escHtml(c.rango_nuevo)}</strong>${saltoTag}
+        </td>
+        <td class="fluid-td font-mono-code text-xs">
+          <div class="text-zinc-400 line-through">${escHtml(c.apodo_actual)}</div>
+          <div class="text-emerald-300 font-bold">➔ ${escHtml(c.apodo_nuevo)}</div>
+        </td>
+        <td class="fluid-td"><div class="flex flex-wrap gap-1">${rolesPutHtml}</div></td>
+        <td class="fluid-td"><div class="flex flex-wrap gap-1">${rolesDelHtml}</div></td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function ejecutarCambiosBotAhora() {
+  if (!cachePreviewBot.length) return Notif.error("No hay cambios pendientes para aplicar con el bot.");
+  const ok = await Notif.confirmar(
+    `🤖 ¿Aplicar ${cachePreviewBot.length} cambio(s) de apodo y roles en Discord?`,
+    "El bot actualizará el apodo con el nuevo prefijo entre corchetes y pondrá/quitará los roles configurados en tu servidor."
+  );
+  if (!ok) return;
+
+  const btn = document.getElementById('btnEjecutarBotAhora');
+  const txtOrig = btn ? btn.innerText : '';
+  if (btn) { btn.disabled = true; btn.innerText = '⏳ Aplicando en Discord...'; }
+
+  try {
+    const resp = await apiPost('/api/bot/aplicar-cambios', {});
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok) {
+      Notif.exito(data.message || "Cambios aplicados en Discord.");
+      await cargarPreviewCambiosBot();
+    } else {
+      Notif.error(data.error || "Error aplicando cambios con el bot.");
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = txtOrig; }
+  }
+}
+
+// =========================================================================
+// PREVISUALIZACIÓN VISUAL ESTILO DISCORD + RESUMEN (SIN PDF)
+// =========================================================================
 
 function generarResumenReporte(repRaw) {
   const r = repRaw || {};
@@ -665,15 +926,16 @@ function generarResumenReporte(repRaw) {
   const nOp = Object.values(r.ascensosOperativa || {}).reduce((acc, arr) => acc + (arr ? arr.length : 0), 0);
   const nMed = Object.values(r.ascensosMedica || {}).reduce((acc, arr) => acc + (arr ? arr.length : 0), 0);
   const nBonos = (r.bonos50k || []).length + (r.bonos100k || []).length;
-  return `📊 <strong>Resumen del reporte (${r.fecha || ''}):</strong> ${nOp + nMed} ascensos médicos/operativos · ${nEsp} especiales · ${nExp} expulsados · ${nInact} inactividad/warn · ${nDesc} descensos · ${nBonos} bonos por horas.`;
+  return `📊 <strong>Resumen del reporte (${escHtml(r.fecha || '')}):</strong> ${nOp + nMed} ascensos médicos/operativos · ${nEsp} especiales · ${nExp} expulsados · ${nInact} inactividad · ${nDesc} descensos · ${nBonos} bonos por horas.`;
 }
 
-function formatoTagUsuario(persona) {
+function formatoTagUsuario(persona, incluirSalto = false) {
   if (!persona) return '—';
-  if (persona.discord_id && persona.discord_id !== 'N/A' && String(persona.discord_id).trim() !== '') {
-    return `<@${String(persona.discord_id).trim()}>`;
-  }
-  return `@${persona.nombre || 'Personal EMS'}`;
+  const base = (persona.discord_id && persona.discord_id !== 'N/A' && String(persona.discord_id).trim() !== '')
+    ? `<@${String(persona.discord_id).trim()}>`
+    : `@${persona.nombre || 'Personal EMS'}`;
+  const salto = Number(persona.salto || 1);
+  return (incluirSalto && salto >= 2) ? `${base} X${salto}` : base;
 }
 
 function normalizarObjetoReporte(repRaw) {
@@ -711,26 +973,36 @@ function normalizarObjetoReporte(repRaw) {
 
 function construirTextoPlantillaDiscord(repRaw) {
   const rep = normalizarObjetoReporte(repRaw);
+
   const expTxt = rep.expulsados.length ? rep.expulsados.map(x => formatoTagUsuario(x)).join('\n') : '—';
   const inactTxt = rep.inactividad.length ? rep.inactividad.map(x => formatoTagUsuario(x)).join('\n') : '—';
-  const descTxt = rep.descensos.length ? rep.descensos.map(x => `${formatoTagUsuario(x)} - ${DISCORD_ROLES_MAP[x.rango_nuevo] || x.rango_nuevo}`).join('\n') : '—';
-  const opAux = rep.ascensosOperativa["Auxiliar de Enfermería"].map(x => formatoTagUsuario(x)).join('\n') || '—';
-  const opEnf = rep.ascensosOperativa["Enfermero"].map(x => formatoTagUsuario(x)).join('\n') || '—';
-  const opGen = rep.ascensosOperativa["Enfermero/a General"].map(x => formatoTagUsuario(x)).join('\n') || '—';
-  const opEsp = rep.ascensosOperativa["Enfermero/a Especialista"].map(x => formatoTagUsuario(x)).join('\n') || '—';
-  const medEst = [...rep.ascensosMedica["Estudiante (En Espera)"], ...rep.ascensosMedica["Estudiante"]].map(x => formatoTagUsuario(x)).join('\n') || '—';
-  const medInt = rep.ascensosMedica["Interno/a"].map(x => formatoTagUsuario(x)).join('\n') || '—';
-  const medRes = rep.ascensosMedica["Residente"].map(x => formatoTagUsuario(x)).join('\n') || '—';
-  const medSub = rep.ascensosMedica["Subespecialista"].map(x => formatoTagUsuario(x)).join('\n') || '—';
-  const medEsp = rep.ascensosMedica["Especialista"].map(x => formatoTagUsuario(x)).join('\n') || '—';
+  const descTxt = rep.descensos.length
+    ? rep.descensos.map(x => `${formatoTagUsuario(x)}------ ${obtenerMencionRolPorRango(x.rango_nuevo)}`).join('\n')
+    : '—';
+
+  const opAux = rep.ascensosOperativa["Auxiliar de Enfermería"].map(x => formatoTagUsuario(x, true)).join('\n') || '—';
+  const opEnf = rep.ascensosOperativa["Enfermero"].map(x => formatoTagUsuario(x, true)).join('\n') || '—';
+  const opGen = rep.ascensosOperativa["Enfermero/a General"].map(x => formatoTagUsuario(x, true)).join('\n') || '—';
+  const opEsp = rep.ascensosOperativa["Enfermero/a Especialista"].map(x => formatoTagUsuario(x, true)).join('\n') || '—';
+
+  const medEst = [...rep.ascensosMedica["Estudiante (En Espera)"], ...rep.ascensosMedica["Estudiante"]].map(x => formatoTagUsuario(x, true)).join('\n') || '—';
+  const medInt = rep.ascensosMedica["Interno/a"].map(x => formatoTagUsuario(x, true)).join('\n') || '—';
+  const medRes = rep.ascensosMedica["Residente"].map(x => formatoTagUsuario(x, true)).join('\n') || '—';
+  const medSub = rep.ascensosMedica["Subespecialista"].map(x => formatoTagUsuario(x, true)).join('\n') || '—';
+  const medEsp = rep.ascensosMedica["Especialista"].map(x => formatoTagUsuario(x, true)).join('\n') || '—';
+
   const emsEnf = rep.emsSemana.enfermeria ? formatoTagUsuario(rep.emsSemana.enfermeria) : 'Sin definir';
   const emsMed = rep.emsSemana.medicina ? formatoTagUsuario(rep.emsSemana.medicina) : 'Sin definir';
   const emsCir = rep.emsSemana.cirugia ? formatoTagUsuario(rep.emsSemana.cirugia) : 'Sin definir';
-  const espTxt = rep.ascensosEspeciales.length ? rep.ascensosEspeciales.map(x => `${formatoTagUsuario(x)} ------ ${DISCORD_ROLES_MAP[x.rango_nuevo] || `**${x.rango_nuevo}**`}`).join('\n') : '—';
+
+  const espTxt = rep.ascensosEspeciales.length
+    ? rep.ascensosEspeciales.map(x => `${formatoTagUsuario(x)} ------ ${obtenerMencionRolPorRango(x.rango_nuevo)}`).join('\n')
+    : '—';
+
   const bloqueBonos = [
     rep.bonos50k.map(x => formatoTagUsuario(x)).join('\n'),
     rep.bonos100k.map(x => formatoTagUsuario(x)).join('\n')
-  ].filter(Boolean).join('\n\n') || '—';
+  ].filter(Boolean).join('\n') || '—';
 
   return `# 🔔 ASCENSOS / DESCENSOS 🔔
 
@@ -738,7 +1010,7 @@ function construirTextoPlantillaDiscord(repRaw) {
 **❌ Expulsados**
 ${expTxt}
 
-**💤 Inactividad / Warning Actividad**
+**📋 Inactividad**
 ${inactTxt}
 
 **⬇️ Descensos**
@@ -747,34 +1019,37 @@ ${descTxt}
 ━━━━━━━━━━━━━━━━━━━━━━━
 
 ## 🏥 ÁREA OPERATIVA
-**ASCENSO A <@&1485396855419441333>**
+
+**ASCENSO A ${obtenerMencionRolPorRango("Auxiliar de Enfermería")}**
 ${opAux}
 
-**ASCENSO A <@&1485396487021134107>**
+**ASCENSO A ${obtenerMencionRolPorRango("Enfermero")}**
 ${opEnf}
 
-**ASCENSO A <@&1485396822363996381>**
+**ASCENSO A ${obtenerMencionRolPorRango("Enfermero/a General")}**
 ${opGen}
 
-**ASCENSO A <@&1485396789086392494>**
+**ASCENSO A ${obtenerMencionRolPorRango("Enfermero/a Especialista")}**
 ${opEsp}
 
 ━━━━━━━━━━━━━━━━━━━━━━━
 
 ## 🎓 ÁREA MÉDICA
-**ASCENSO A <@&1485396051861962812>**
+
+**ASCENSO A ${obtenerMencionRolPorRango("Estudiante")}**
+*Recuerden hacer sus selecciones de <@&${ROLE_ESCALA_CIRUGIA}> / <@&${ROLE_ESCALA_MEDICINA}> abriendo un ticket en #🎫・contactar-jefatura*
 ${medEst}
 
-**ASCENSO A <@&1485396134674301039>**
+**ASCENSO A ${obtenerMencionRolPorRango("Interno/a")}**
 ${medInt}
 
-**ASCENSO A <@&1485395892700971068>**
+**ASCENSO A ${obtenerMencionRolPorRango("Residente")}**
 ${medRes}
 
-**ASCENSO A 『🔬』Subespecialista**
+**ASCENSO A ${obtenerMencionRolPorRango("Subespecialista")}**
 ${medSub}
 
-**ASCENSO A <@&1485395842599882904>**
+**ASCENSO A ${obtenerMencionRolPorRango("Especialista")}**
 ${medEsp}
 
 ━━━━━━━━━━━━━━━━━━━━━━━
@@ -787,7 +1062,77 @@ ${medEsp}
 ${espTxt}
 
 ## 🔔 BONOS POR HORAS 🔔
-${bloqueBonos}`;
+${bloqueBonos}
+
+***🏆 Reconocimiento especial al miembro que destacó durante la semana por su esfuerzo, actividad y compromiso dentro del EMS.***
+
+<@&${ROLE_MIEMBRO_EMS}>
+
+# CUALQUIER DUDA SOBRE SU ASCENSO POR FAVOR ABRAN TICKET EN DIRECCION <#${CANAL_DIRECCION_ID}>`;
+}
+
+function construirMapaNombresPorDiscordId() {
+  const mapa = new Map();
+  cacheCensoGlobal.forEach(p => {
+    const id = String(p.discord_id || '').replace(/\D/g, '');
+    if (id) {
+      const regla = obtenerReglaBot(p.rango_actual);
+      mapa.set(id, construirApodoPreview(p.nombre, regla?.prefijo || ''));
+    }
+  });
+  cachePreviewBot.forEach(c => {
+    const id = String(c.discord_id || '').replace(/\D/g, '');
+    if (id && c.apodo_nuevo) mapa.set(id, c.apodo_nuevo);
+  });
+  return mapa;
+}
+
+function renderizarPreviewVisualDesdeTexto() {
+  const cont = document.getElementById('discordVisualPreview');
+  const txt = document.getElementById('txtPlantillaDiscord')?.value || '';
+  if (!cont) return;
+
+  const mapaUsuarios = construirMapaNombresPorDiscordId();
+
+  const formatearInline = (lineaRaw) => {
+    let s = escHtml(lineaRaw);
+    s = s.replace(/&lt;@&amp;(\d+)&gt;/g, (_, rid) => {
+      const info = obtenerInfoRolCatalogo(rid);
+      return `<span class="discord-mention-role" style="--rc:${escHtml(info?.color || '#f472b6')};">@${escHtml(info?.nombre || 'Rol')}</span>`;
+    });
+    s = s.replace(/&lt;@(\d+)&gt;/g, (_, uid) => {
+      const nombre = mapaUsuarios.get(uid) || `Usuario-${uid.slice(-4)}`;
+      return `<span class="discord-mention-user">@${escHtml(nombre)}</span>`;
+    });
+    s = s.replace(/&lt;#(\d+)&gt;/g, (_, cid) => {
+      const label = cid === CANAL_DIRECCION_ID ? '#├・🎫・contactar-direccion' : `#canal-${cid.slice(-4)}`;
+      return `<span class="discord-mention-channel">${escHtml(label)}</span>`;
+    });
+    s = s.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong class="text-white">$1</strong>');
+    s = s.replace(/\*([^*]+)\*/g, '<em class="text-zinc-200">$1</em>');
+    return s;
+  };
+
+  const html = txt.split('\n').map(linea => {
+    const trimmed = linea.trim();
+    if (!trimmed) return '<div style="height:6px;"></div>';
+    if (trimmed.startsWith('━━━')) return `<div class="discord-hr">${escHtml(trimmed)}</div>`;
+    if (trimmed.startsWith('# ')) return `<div class="discord-h1">${formatearInline(trimmed.slice(2))}</div>`;
+    if (trimmed.startsWith('## ')) return `<div class="discord-h2">${formatearInline(trimmed.slice(3))}</div>`;
+    return `<div>${formatearInline(linea)}</div>`;
+  }).join('');
+
+  cont.innerHTML = html;
+}
+
+function cambiarModoPreviewReporte(modo) {
+  const esVisual = modo === 'visual';
+  document.getElementById('panelPreviewVisual').classList.toggle('hidden', !esVisual);
+  document.getElementById('panelPreviewTexto').classList.toggle('hidden', esVisual);
+  document.getElementById('btnVerTabVisual').className = esVisual ? 'btn-origen px-3.5 py-2 rounded-xl text-xs uppercase' : 'bg-zinc-800 text-zinc-300 px-3.5 py-2 rounded-xl text-xs font-bold uppercase';
+  document.getElementById('btnVerTabTexto').className = !esVisual ? 'btn-origen px-3.5 py-2 rounded-xl text-xs uppercase' : 'bg-zinc-800 text-zinc-300 px-3.5 py-2 rounded-xl text-xs font-bold uppercase';
+  if (esVisual) renderizarPreviewVisualDesdeTexto();
 }
 
 function mostrarModalReporteAscensos(repRaw, esModoSimulacionPrevia = false) {
@@ -795,6 +1140,8 @@ function mostrarModalReporteAscensos(repRaw, esModoSimulacionPrevia = false) {
   ultimoReporteSemanal = rep;
   document.getElementById('txtPlantillaDiscord').value = construirTextoPlantillaDiscord(rep);
   document.getElementById('resumenTextoReporte').innerHTML = generarResumenReporte(rep);
+  renderizarPreviewVisualDesdeTexto();
+  cambiarModoPreviewReporte('visual');
 
   const banner = document.getElementById('bannerConfirmacionCierre');
   banner.classList.toggle('hidden', !esModoSimulacionPrevia);
@@ -805,30 +1152,48 @@ function cerrarModalReporte() { document.getElementById('modalReporteAscensos').
 
 function copiarPlantillaDiscord() {
   const ta = document.getElementById('txtPlantillaDiscord');
-  ta.select();
-  document.execCommand('copy');
-  Notif.exito("Vista previa copiada al portapapeles.");
+  navigator.clipboard.writeText(ta.value);
+  Notif.exito("Mensaje copiado al portapapeles.");
 }
 
 async function iniciarFlujoCierreSemanalConPrueba() {
+  await Promise.all([cargarConfigBot(), cargarPreviewCambiosBot()]);
   const res = await apiFetch('/api/ascensos/simular-cierre');
   if (!res || !res.reporte) return Notif.error("No se pudo generar la vista previa.");
   mostrarModalReporteAscensos(res.reporte, true);
 }
 
 async function confirmarYAplicarCierreDefinitivo() {
-  const ok = await Notif.confirmar("⚡ ¿Aplicar Cierre Semanal Definitivo?", "Se aplicarán ascensos, se archivarán despidos, se limpiarán fotos PNG y se reiniciarán horas.");
+  const aplicarBot = Boolean(document.getElementById('chkAplicarBotEnCierre')?.checked);
+  const ok = await Notif.confirmar(
+    "⚡ ¿Aplicar Cierre Semanal Definitivo?",
+    aplicarBot
+      ? "Se aplicarán los ascensos en las tablas, el bot cambiará apodos y roles en Discord, se archivarán despidos y se reiniciarán las horas."
+      : "Se aplicarán los ascensos en las tablas, se archivarán despidos y se reiniciarán las horas (sin tocar Discord)."
+  );
   if (!ok) return;
-  const resp = await apiPost('/api/ascensos/aplicar-todos-global', {});
-  const data = await resp.json().catch(() => ({}));
-  if (resp.ok) {
-    document.getElementById('bannerConfirmacionCierre').classList.add('hidden');
-    if (data.reporte) mostrarModalReporteAscensos(data.reporte, false);
-    Notif.exito(data.message || "Cierre aplicado.");
-  } else Notif.error(data.error || "Error al aplicar cierre.");
+
+  const btn = document.getElementById('btnConfirmarCierreDefinitivo');
+  const txtOrig = btn ? btn.innerText : '';
+  if (btn) { btn.disabled = true; btn.innerText = '⏳ Aplicando...'; }
+
+  try {
+    const resp = await apiPost('/api/ascensos/aplicar-todos-global', { aplicarBot });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok) {
+      document.getElementById('bannerConfirmacionCierre').classList.add('hidden');
+      if (data.reporte) mostrarModalReporteAscensos(data.reporte, false);
+      Notif.exito(data.message || "Cierre aplicado.");
+    } else {
+      Notif.error(data.error || "Error al aplicar cierre.");
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = txtOrig; }
+  }
 }
 
 async function verUltimoReporteGuardado() {
+  await cargarConfigBot();
   const resp = await apiFetch('/api/ascensos/ultimo-reporte');
   if (resp && resp.reporte) mostrarModalReporteAscensos(resp.reporte, false);
   else Notif.error("Aún no hay reporte guardado.");
@@ -869,6 +1234,10 @@ async function enviarReportePorWebhook(tipoDestino = 'oficial') {
   else Notif.error(data.error || "Error al enviar a Discord.");
 }
 
+// =========================================================================
+// TABLAS DE EVALUACIÓN, FORMACIONES, COORDINACIÓN, TESORERÍA, CENSO Y ADMIN
+// =========================================================================
+
 async function agregarPersonalRapido(jefaturaId) {
   const discord_id = (document.getElementById(`discord_${jefaturaId}`)?.value || '').replace(/[^0-9]/g, '');
   const nombre = (document.getElementById(`nombre_${jefaturaId}`)?.value || '').trim();
@@ -903,7 +1272,7 @@ async function cargarTablas() {
     const selEms = document.getElementById(`selectEmsSemana_${j.id}`);
     if (selEms) {
       const prev = selEms.value;
-      selEms.innerHTML = `<option value="">-- Seleccionar --</option>` + filtrados.map(p => `<option value="${p.id}">${p.nombre} (${p.rango_actual})</option>`).join('');
+      selEms.innerHTML = `<option value="">-- Seleccionar --</option>` + filtrados.map(p => `<option value="${p.id}">${escHtml(p.nombre)} (${escHtml(p.rango_actual)})</option>`).join('');
       if (prev) selEms.value = prev;
     }
     if (j.id === 'enfermeria') {
@@ -987,11 +1356,11 @@ async function cargarLimboFormaciones() {
   cuerpo.innerHTML = data.map((a, i) => `
     <tr class="fluid-row fila-limbo">
       <td class="fluid-td text-center font-mono-code text-zinc-400">${i + 1}</td>
-      <td class="fluid-td font-mono-code text-xs">${a.discord_id || 'N/A'}</td>
-      <td class="fluid-td font-bold text-white">${a.nombre}</td>
-      <td class="fluid-td text-center font-mono-code text-xs">${a.fecha_ingreso || '—'}</td>
-      <td class="fluid-td text-xs text-indigo-200">${a.notas || 'Pendiente IC'}</td>
-      <td class="fluid-td text-xs text-zinc-400">${a.registrado_por || 'Formaciones'}</td>
+      <td class="fluid-td font-mono-code text-xs">${escHtml(a.discord_id || 'N/A')}</td>
+      <td class="fluid-td font-bold text-white">${escHtml(a.nombre)}</td>
+      <td class="fluid-td text-center font-mono-code text-xs">${escHtml(a.fecha_ingreso || '—')}</td>
+      <td class="fluid-td text-xs text-indigo-200">${escHtml(a.notas || 'Pendiente IC')}</td>
+      <td class="fluid-td text-xs text-zinc-400">${escHtml(a.registrado_por || 'Formaciones')}</td>
       <td class="fluid-td text-right">
         <button onclick="aprobarAspiranteLimbo(${a.id})" class="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-2.5 py-1 rounded-lg text-[11px] uppercase">✅ Aprobar</button>
         <button onclick="eliminarAspiranteLimbo(${a.id})" class="text-rose-400 font-bold bg-rose-500/10 px-2 py-1 rounded-lg text-xs ml-1">✕</button>
@@ -1005,9 +1374,7 @@ async function aprobarAspiranteLimbo(id) {
   Notif.exito("Aspirante transferido a Enfermería.");
 }
 
-async function eliminarAspiranteLimbo(id) {
-  await apiDelete(`/api/formaciones/limbo/${id}`);
-}
+async function eliminarAspiranteLimbo(id) { await apiDelete(`/api/formaciones/limbo/${id}`); }
 
 async function guardarNuevoInstructor() {
   const instructor = (document.getElementById('formInstructor')?.value || '').trim();
@@ -1045,12 +1412,12 @@ async function cargarFormaciones() {
   cuerpo.innerHTML = data.map((f, i) => `
     <tr class="fluid-row">
       <td class="fluid-td text-center font-mono-code text-zinc-500">${i + 1}</td>
-      <td class="fluid-td font-bold text-white">${f.instructor}</td>
-      <td class="fluid-td"><select onchange="editarFormacionEnTabla(${f.id}, 'rango', this.value)" class="cell-input text-pink-300 font-semibold">${TODOS_LOS_RANGOS.filter(r => r.escala !== 'limbo').map(r => `<option value="${r.id}" ${r.id === f.rango ? 'selected' : ''}>${r.label}</option>`).join('')}</select></td>
+      <td class="fluid-td font-bold text-white">${escHtml(f.instructor)}</td>
+      <td class="fluid-td"><select onchange="editarFormacionEnTabla(${f.id}, 'rango', this.value)" class="cell-input text-pink-300 font-semibold">${TODOS_LOS_RANGOS.filter(r => r.escala !== 'limbo').map(r => `<option value="${escHtml(r.id)}" ${r.id === f.rango ? 'selected' : ''}>${escHtml(r.label)}</option>`).join('')}</select></td>
       <td class="fluid-td text-center"><input type="number" min="0" value="${f.instrucciones_hechas || 0}" oninput="calcularPagoInstantaneo(${f.id}, this)" class="cell-input text-center font-mono-code font-black text-yellow-400"></td>
       <td class="fluid-td text-center"><input type="number" min="0" value="${f.instrucciones_totales || 0}" onblur="editarFormacionEnTabla(${f.id}, 'instrucciones_totales', this.value)" class="cell-input text-center font-mono-code font-black text-sky-400"></td>
       <td class="fluid-td text-center font-mono-code font-black text-emerald-400" id="totalPagoForm_${f.id}">$${Number(f.total_pago || 0).toLocaleString('en-US')}</td>
-      <td class="fluid-td"><textarea rows="2" onblur="editarFormacionEnTabla(${f.id}, 'notas', this.value)" class="cell-input text-xs bg-black/40 border border-zinc-800 rounded-lg p-2">${f.notas || ''}</textarea></td>
+      <td class="fluid-td"><textarea rows="2" onblur="editarFormacionEnTabla(${f.id}, 'notas', this.value)" class="cell-input text-xs bg-black/40 border border-zinc-800 rounded-lg p-2">${escHtml(f.notas || '')}</textarea></td>
       <td class="fluid-td text-right"><button onclick="eliminarFormacion(${f.id})" class="text-rose-400 font-bold bg-rose-500/10 px-2.5 py-1 rounded text-xs">Eliminar</button></td>
     </tr>
   `).join('');
@@ -1121,11 +1488,11 @@ async function cargarCoordinacion() {
     return `
       <tr class="fluid-row ${c.rango === 'Coordinador' ? 'fila-coordinador-top' : ''}">
         <td class="fluid-td text-center font-mono-code text-zinc-500">${c.rango === 'Coordinador' ? '👑' : i + 1}</td>
-        <td class="fluid-td font-mono-code text-xs">${c.discord_id || 'N/A'}</td>
-        <td class="fluid-td font-bold text-white"><input type="text" value="${c.supervisor}" onblur="editarCoordinacionEnTabla(${c.id}, 'supervisor', this.value)" class="cell-input font-bold text-white"></td>
-        <td class="fluid-td"><select onchange="editarCoordinacionEnTabla(${c.id}, 'rango', this.value)" class="cell-input font-bold text-pink-300">${RANGOS_POSTULAR_COORDINACION.map(r => `<option value="${r.id}" ${c.rango === r.id ? 'selected' : ''}>${r.id}</option>`).join('')}</select></td>
-        <td class="fluid-td"><select onchange="editarCoordinacionEnTabla(${c.id}, 'rango_postular', this.value)" class="cell-input font-bold text-amber-300">${RANGOS_POSTULAR_COORDINACION.map(r => `<option value="${r.id}" ${postularActual === r.id ? 'selected' : ''}>${r.label}</option>`).join('')}</select></td>
-        <td class="fluid-td text-center"><input type="text" value="${c.horas_semana || ''}" onblur="editarCoordinacionEnTabla(${c.id}, 'horas_semana', this.value)" class="cell-input text-center font-mono-code font-black rounded-lg ${obtenerClaseSemaforoCasilla(c.horas_semana)}"></td>
+        <td class="fluid-td font-mono-code text-xs">${escHtml(c.discord_id || 'N/A')}</td>
+        <td class="fluid-td font-bold text-white"><input type="text" value="${escHtml(c.supervisor)}" onblur="editarCoordinacionEnTabla(${c.id}, 'supervisor', this.value)" class="cell-input font-bold text-white"></td>
+        <td class="fluid-td"><select onchange="editarCoordinacionEnTabla(${c.id}, 'rango', this.value)" class="cell-input font-bold text-pink-300">${RANGOS_POSTULAR_COORDINACION.map(r => `<option value="${escHtml(r.id)}" ${c.rango === r.id ? 'selected' : ''}>${escHtml(r.id)}</option>`).join('')}</select></td>
+        <td class="fluid-td"><select onchange="editarCoordinacionEnTabla(${c.id}, 'rango_postular', this.value)" class="cell-input font-bold text-amber-300">${RANGOS_POSTULAR_COORDINACION.map(r => `<option value="${escHtml(r.id)}" ${postularActual === r.id ? 'selected' : ''}>${escHtml(r.label)}</option>`).join('')}</select></td>
+        <td class="fluid-td text-center"><input type="text" value="${escHtml(c.horas_semana || '')}" onblur="editarCoordinacionEnTabla(${c.id}, 'horas_semana', this.value)" class="cell-input text-center font-mono-code font-black rounded-lg ${obtenerClaseSemaforoCasilla(c.horas_semana)}"></td>
         <td class="fluid-td text-center"><select onchange="editarCoordinacionEnTabla(${c.id}, 'estado', this.value)" class="cell-input text-xs font-bold"><option value="Activo" ${c.estado === 'Activo' ? 'selected' : ''}>🟢 Activo</option><option value="Ausencia" ${c.estado === 'Ausencia' ? 'selected' : ''}>🟡 Ausencia</option><option value="Excedencia" ${c.estado === 'Excedencia' ? 'selected' : ''}>🟠 Excedencia</option><option value="Baja" ${c.estado === 'Baja' ? 'selected' : ''}>🔴 Baja</option></select></td>
         <td class="fluid-td text-center"><select onchange="editarCoordinacionEnTabla(${c.id}, 'desempeno', this.value)" class="cell-input text-xs font-black rounded-lg ${obtenerClaseSemaforoDesempeno(c.desempeno)}"><option value="Excelente" ${c.desempeno === 'Excelente' ? 'selected' : ''}>🟢 Trabaja Bien</option><option value="Regular" ${c.desempeno === 'Regular' ? 'selected' : ''}>🟡 Regular</option><option value="Deficiente" ${c.desempeno === 'Deficiente' ? 'selected' : ''}>🔴 Bajo Rendimiento</option></select></td>
         <td class="fluid-td text-center">
@@ -1143,7 +1510,7 @@ function poblarSelectorPersonalCenso() {
   const select = document.getElementById('pagoSelectCenso');
   if (!select) return;
   const prev = select.value;
-  select.innerHTML = '<option value="">-- Seleccionar Personal --</option>' + cacheCensoGlobal.map(p => `<option value="${p.nombre}">${p.nombre} (${p.rango_actual})</option>`).join('');
+  select.innerHTML = '<option value="">-- Seleccionar Personal --</option>' + cacheCensoGlobal.map(p => `<option value="${escHtml(p.nombre)}">${escHtml(p.nombre)} (${escHtml(p.rango_actual)})</option>`).join('');
   if (prev) select.value = prev;
 }
 
@@ -1190,13 +1557,13 @@ function filtrarTablaPagos() {
   cuerpo.innerHTML = filtrados.map((p, i) => `
     <tr class="fluid-row">
       <td class="fluid-td text-center font-mono-code text-zinc-500">${i + 1}</td>
-      <td class="fluid-td font-bold text-white">${p.personal}</td>
-      <td class="fluid-td text-pink-300 text-xs font-semibold">${p.rango}</td>
-      <td class="fluid-td text-zinc-200">${p.concepto}</td>
+      <td class="fluid-td font-bold text-white">${escHtml(p.personal)}</td>
+      <td class="fluid-td text-pink-300 text-xs font-semibold">${escHtml(p.rango)}</td>
+      <td class="fluid-td text-zinc-200">${escHtml(p.concepto)}</td>
       <td class="fluid-td text-center font-mono-code font-black text-emerald-400">$${Number(p.cantidad || 0).toLocaleString('en-US')}</td>
       <td class="fluid-td text-center"><select onchange="editarPagoEnTabla(${p.id}, 'estado', this.value)" class="cell-input text-xs font-bold"><option value="Pendiente" ${p.estado !== 'Pagado' ? 'selected' : ''}>⏳ Pendiente</option><option value="Pagado" ${p.estado === 'Pagado' ? 'selected' : ''}>✅ Pagado</option></select></td>
-      <td class="fluid-td text-xs text-zinc-300">${p.pagado_por || 'Pendiente'}</td>
-      <td class="fluid-td text-center font-mono-code text-xs text-zinc-400">${p.fecha_pago || '—'}</td>
+      <td class="fluid-td text-xs text-zinc-300">${escHtml(p.pagado_por || 'Pendiente')}</td>
+      <td class="fluid-td text-center font-mono-code text-xs text-zinc-400">${escHtml(p.fecha_pago || '—')}</td>
       <td class="fluid-td text-right"><button onclick="eliminarPago(${p.id})" class="text-rose-400 font-bold bg-rose-500/10 px-2.5 py-1 rounded text-xs">Eliminar</button></td>
     </tr>
   `).join('');
@@ -1245,23 +1612,16 @@ async function cargarDespidos() {
   cuerpo.innerHTML = lista.map((d, i) => `
     <tr class="fluid-row">
       <td class="fluid-td text-center font-mono-code text-zinc-500">${i + 1}</td>
-      <td class="fluid-td font-mono-code text-xs">${d.discord_id || 'N/A'}</td>
-      <td class="fluid-td font-bold text-white">${d.nombre}</td>
-      <td class="fluid-td text-rose-300 text-xs font-semibold">${d.rango_anterior}</td>
-      <td class="fluid-td text-xs uppercase text-zinc-300">${d.jefatura}</td>
-      <td class="fluid-td text-center font-mono-code text-xs">${d.fecha_despido}</td>
-      <td class="fluid-td text-xs text-zinc-200">${d.motivo}</td>
-      <td class="fluid-td text-xs text-zinc-400">${d.registrado_por}</td>
+      <td class="fluid-td font-mono-code text-xs">${escHtml(d.discord_id || 'N/A')}</td>
+      <td class="fluid-td font-bold text-white">${escHtml(d.nombre)}</td>
+      <td class="fluid-td text-rose-300 text-xs font-semibold">${escHtml(d.rango_anterior)}</td>
+      <td class="fluid-td text-xs uppercase text-zinc-300">${escHtml(d.jefatura)}</td>
+      <td class="fluid-td text-center font-mono-code text-xs">${escHtml(d.fecha_despido)}</td>
+      <td class="fluid-td text-xs text-zinc-200">${escHtml(d.motivo)}</td>
+      <td class="fluid-td text-xs text-zinc-400">${escHtml(d.registrado_por)}</td>
       <td class="fluid-td text-right"><button onclick="eliminarDespido(${d.id})" class="text-rose-400 font-bold bg-rose-500/10 px-2.5 py-1 rounded text-xs">Eliminar</button></td>
     </tr>
   `).join('');
-}
-
-async function editarDesdeCenso(tipo, id, campo, valor) {
-  const valFinal = campo === 'horas_semana' ? formatearTextoHoras(valor) : valor;
-  if (tipo === 'ascenso') await apiPut(`/api/ascensos/${id}`, { [campo]: valFinal });
-  else if (tipo === 'coordinacion') await apiPut(`/api/coordinacion/${id}`, { [campo]: valFinal });
-  else if (tipo === 'limbo_formacion') await apiPut(`/api/formaciones/limbo/${id}`, { [campo]: valFinal });
 }
 
 function filtrarTablaCenso() {
@@ -1274,16 +1634,16 @@ function filtrarTablaCenso() {
   cuerpo.innerHTML = lista.map((r, i) => `
     <tr class="fluid-row ${r.tienePagoPendiente ? 'fila-pago-pendiente' : ''}">
       <td class="fluid-td text-center font-mono-code text-zinc-500">${i + 1}</td>
-      <td class="fluid-td font-mono-code text-xs">${r.discord_id}</td>
-      <td class="fluid-td font-bold text-white">${r.nombre} ${r.tienePagoPendiente ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 ml-1">💵 Pendiente</span>` : ''}</td>
-      <td class="fluid-td text-xs font-bold text-pink-300 uppercase">${r.departamento}</td>
-      <td class="fluid-td text-xs font-bold text-sky-300">${r.rango_actual}</td>
-      <td class="fluid-td text-xs text-zinc-300">${r.rango_postular || r.rango_actual}</td>
-      <td class="fluid-td text-center text-xs font-bold">${r.estado || 'Activo'}</td>
-      <td class="fluid-td text-center font-mono-code text-xs"><span class="px-2 py-1 rounded ${obtenerClaseSemaforoCasilla(r.horas_semana)}">${r.horas_semana || '—'}</span></td>
-      <td class="fluid-td text-center text-xs font-black">${r.faltas || '—'}</td>
-      <td class="fluid-td text-center font-mono-code text-xs">${r.fecha_ingreso || '—'}</td>
-      <td class="fluid-td text-xs text-zinc-400">${r.descripcion || '—'}</td>
+      <td class="fluid-td font-mono-code text-xs">${escHtml(r.discord_id)}</td>
+      <td class="fluid-td font-bold text-white">${escHtml(r.nombre)} ${r.tienePagoPendiente ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 ml-1">💵 Pendiente</span>` : ''}</td>
+      <td class="fluid-td text-xs font-bold text-pink-300 uppercase">${escHtml(r.departamento)}</td>
+      <td class="fluid-td text-xs font-bold text-sky-300">${escHtml(r.rango_actual)}</td>
+      <td class="fluid-td text-xs text-zinc-300">${escHtml(r.rango_postular || r.rango_actual)}</td>
+      <td class="fluid-td text-center text-xs font-bold">${escHtml(r.estado || 'Activo')}</td>
+      <td class="fluid-td text-center font-mono-code text-xs"><span class="px-2 py-1 rounded ${obtenerClaseSemaforoCasilla(r.horas_semana)}">${escHtml(r.horas_semana || '—')}</span></td>
+      <td class="fluid-td text-center text-xs font-black">${escHtml(r.faltas || '—')}</td>
+      <td class="fluid-td text-center font-mono-code text-xs">${escHtml(r.fecha_ingreso || '—')}</td>
+      <td class="fluid-td text-xs text-zinc-400">${escHtml(r.descripcion || '—')}</td>
       <td class="fluid-td text-right"><button onclick="eliminarDesdeCenso('${r.tipo_origen}', ${r.id_original})" class="text-rose-400 font-bold bg-rose-500/10 px-2.5 py-1 rounded text-xs">Eliminar</button></td>
     </tr>
   `).join('');
@@ -1374,9 +1734,9 @@ async function cargarGestionAdmin() {
     return `
       <tr class="fluid-row">
         <td class="fluid-td text-center font-mono-code text-zinc-500">${i + 1}</td>
-        <td class="fluid-td font-mono-code text-xs"><input type="text" id="discordAdmin-${u.id}" value="${u.discord_id || ''}" oninput="this.value = this.value.replace(/[^0-9]/g, '')" class="cell-input font-mono-code text-xs"></td>
-        <td class="fluid-td font-bold text-white text-sm">${nombreSrv}<span class="text-zinc-500 font-mono-code text-xs block">@${u.discord_username || u.usuario}</span></td>
-        <td class="fluid-td"><select id="selRangoAdmin-${u.id}" class="input-ems px-3 py-1.5 rounded-xl text-xs font-bold text-pink-300">${RANGOS_EMS.map(r => `<option value="${r}" ${u.rango === r ? 'selected' : ''}>${r}</option>`).join('')}</select></td>
+        <td class="fluid-td font-mono-code text-xs"><input type="text" id="discordAdmin-${u.id}" value="${escHtml(u.discord_id || '')}" oninput="this.value = this.value.replace(/[^0-9]/g, '')" class="cell-input font-mono-code text-xs"></td>
+        <td class="fluid-td font-bold text-white text-sm">${escHtml(nombreSrv)}<span class="text-zinc-500 font-mono-code text-xs block">@${escHtml(u.discord_username || u.usuario)}</span></td>
+        <td class="fluid-td"><select id="selRangoAdmin-${u.id}" class="input-ems px-3 py-1.5 rounded-xl text-xs font-bold text-pink-300">${RANGOS_EMS.map(r => `<option value="${escHtml(r)}" ${u.rango === r ? 'selected' : ''}>${escHtml(r)}</option>`).join('')}</select></td>
         <td class="fluid-td"><select id="selRolAdmin-${u.id}" class="input-ems px-3 py-1.5 rounded-xl text-xs"><option value="empleado" ${u.rol === 'empleado' ? 'selected' : ''}>Personal</option><option value="admin" ${u.rol === 'admin' ? 'selected' : ''}>Administrador</option></select></td>
         <td class="fluid-td"><div class="flex flex-wrap gap-1">${checksHtml}</div></td>
         <td class="fluid-td text-right">
@@ -1415,7 +1775,7 @@ async function eliminarAdminUsuario(id) {
   cargarGestionAdmin();
 }
 
-function crearNuevoRangoPersonalizado() {
+async function crearNuevoRangoPersonalizado() {
   const nombre = (document.getElementById('nuevoRangoNombre')?.value || '').trim();
   const emoji = (document.getElementById('nuevoRangoEmoji')?.value || '').trim();
   const peso = parseInt(document.getElementById('nuevoRangoPeso')?.value, 10);
@@ -1423,12 +1783,14 @@ function crearNuevoRangoPersonalizado() {
   TODOS_LOS_RANGOS.push({ id: nombre, label: `『${emoji}』${nombre}`, escala: "personalizada" });
   JERARQUIA_MENOR_A_MAYOR[nombre] = peso;
   if (!RANGOS_EMS.includes(nombre)) RANGOS_EMS.push(nombre);
+  await apiPut(`/api/bot/reglas/${encodeURIComponent(nombre)}`, { prefijo: `[${nombre.slice(0, 4).toUpperCase()}]`, role_id: '', roles_extra_ids: '', orden: peso });
   document.getElementById('nuevoRangoNombre').value = '';
   document.getElementById('nuevoRangoEmoji').value = '';
   document.getElementById('nuevoRangoPeso').value = '';
+  await cargarConfigBot();
   cargarTablas();
   cargarGestionAdmin();
-  Notif.exito(`Rango ${nombre} agregado.`);
+  Notif.exito(`Rango ${nombre} agregado y disponible en Bot Apodos y Roles.`);
 }
 
 socket.on('db_update', (payload) => {
@@ -1440,6 +1802,7 @@ socket.on('db_update', (payload) => {
     actualizarUIUsuario();
   }
   if (usuarioActual) {
+    if (payload?.evento === 'bot_config_actualizada') cargarConfigBot();
     cargarTablas();
     cargarFormaciones();
     cargarLimboFormaciones();

@@ -225,7 +225,84 @@ const db = createClient({
       args: [process.env.DISCORD_WEBHOOK_TEST_URL || '']
     });
 
-    console.log("[DB] Base de datos EMS verificada y lista.");
+    // CATÁLOGO DE IDS DE ROLES DE DISCORD (Editable desde la web)
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS discord_roles_catalogo (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        nombre TEXT NOT NULL,
+        role_id TEXT UNIQUE NOT NULL,
+        color TEXT DEFAULT '#f472b6',
+        categoria TEXT DEFAULT 'rango',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    const rolesSeed = [
+      ['『🧴』・ Auxiliar de Enfermería', '1485396855419441333', '#f472b6', 'rango'],
+      ['『💉』・ Enfermero', '1485396487021134107', '#22c55e', 'rango'],
+      ['『💉』・ Enfermero/a General', '1485396822363996381', '#4ade80', 'rango'],
+      ['『🧵』・ Enfermero/a Especialista', '1485396789086392494', '#84cc16', 'rango'],
+      ['『📘』・ Estudiante', '1485396051861962812', '#60a5fa', 'rango'],
+      ['『📝』・ Interno/a', '1485396205126156428', '#f9a8d4', 'rango'],
+      ['『📚』・ Residente', '1485396134674301039', '#c084fc', 'rango'],
+      ['『🔬』・ Subespecialista', '1485395892700971068', '#2dd4bf', 'rango'],
+      ['『🩺』・ Especialista', '1485395842599882904', '#38bdf8', 'rango'],
+      ['『🥼』・ Escala Cirugía', '1489804255672926272', '#a78bfa', 'escala'],
+      ['『🩺』・ Escala Medicina', '1485395813965238362', '#60a5fa', 'escala'],
+      ['『📋』・ Supervisor', '1485396737890713710', '#e879f9', 'mando'],
+      ['『👑』・ Coordinador', '1497740296463847555', '#ec4899', 'mando'],
+      ['『🩺』・ Jefatura / Dirección', '1485395756264329286', '#f43f5e', 'mando'],
+      ['『🚑』・ Miembro de EMS', '1485606548364464309', '#ef4444', 'extra']
+    ];
+
+    for (const [nombre, role_id, color, categoria] of rolesSeed) {
+      await db.execute({
+        sql: "INSERT OR IGNORE INTO discord_roles_catalogo (nombre, role_id, color, categoria) VALUES (?, ?, ?, ?)",
+        args: [nombre, role_id, color, categoria]
+      });
+    }
+
+    // REGLAS DE PREFIJOS DE APODO Y ROLES POR ASCENSO (Editable desde la web)
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS config_ascensos_bot (
+        rango TEXT PRIMARY KEY,
+        prefijo TEXT DEFAULT '',
+        role_id TEXT DEFAULT '',
+        roles_extra_ids TEXT DEFAULT '',
+        orden INTEGER DEFAULT 10,
+        area TEXT DEFAULT 'operativa'
+      )
+    `);
+
+    const reglasSeed = [
+      ['Celador/a', '[Celador]', '', '', 1, 'operativa'],
+      ['Auxiliar de Enfermería', '[AUX]', '1485396855419441333', '', 2, 'operativa'],
+      ['Enfermero', '[ENF]', '1485396487021134107', '', 3, 'operativa'],
+      ['Enfermero/a General', '[ENF.G]', '1485396822363996381', '', 4, 'operativa'],
+      ['Enfermero/a Especialista', '[ENF.E]', '1485396789086392494', '', 5, 'operativa'],
+      ['Estudiante', '[EST]', '1485396051861962812', '', 6, 'medica'],
+      ['Interno/a', '[INT]', '1485396205126156428', '', 7, 'medica'],
+      ['Residente', '[RES]', '1485396134674301039', '', 8, 'medica'],
+      ['Subespecialista', '[S.ESP]', '1485395892700971068', '', 9, 'medica'],
+      ['Especialista', '[ESP]', '1485395842599882904', '', 10, 'medica'],
+      ['Supervisor', '[SUP]', '1485396737890713710', '', 11, 'mando'],
+      ['Coordinador', '[COORD]', '1497740296463847555', '', 12, 'mando'],
+      ['Jefe de Formaciones', '[JFA]', '1485395756264329286', '', 13, 'mando'],
+      ['Director de Enfermería', '[JFA]', '1485395756264329286', '', 14, 'mando'],
+      ['Jefe de Medicina', '[JFA]', '1485395756264329286', '', 15, 'mando'],
+      ['Jefe de Cirugía', '[JFA]', '1485395756264329286', '', 16, 'mando'],
+      ['Jefa de Cirugía', '[JFA]', '1485395756264329286', '', 17, 'mando'],
+      ['Subdirectora', '[JFA]', '1485395756264329286', '', 18, 'mando']
+    ];
+
+    for (const [rango, prefijo, role_id, roles_extra_ids, orden, area] of reglasSeed) {
+      await db.execute({
+        sql: "INSERT OR IGNORE INTO config_ascensos_bot (rango, prefijo, role_id, roles_extra_ids, orden, area) VALUES (?, ?, ?, ?, ?, ?)",
+        args: [rango, prefijo, role_id, roles_extra_ids, orden, area]
+      });
+    }
+
+    console.log("[DB] Base de datos EMS verificada con catálogo de roles y reglas del bot.");
   } catch (err) {
     console.error("[DB ERROR]:", err.message);
   }
