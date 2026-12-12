@@ -15,14 +15,16 @@ const db = createClient({
 
 (async function initDB() {
   try {
-    // 1. USUARIOS (Con permisos personalizados de pestañas)
     await db.execute(`
       CREATE TABLE IF NOT EXISTS usuarios (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        discord_id TEXT DEFAULT 'N/A',
+        discord_id TEXT UNIQUE NOT NULL,
+        discord_username TEXT DEFAULT '',
+        discord_nick TEXT DEFAULT '',
+        avatar_url TEXT DEFAULT '',
         nombre TEXT NOT NULL,
         usuario TEXT UNIQUE NOT NULL,
-        password TEXT NOT NULL,
+        password TEXT NOT NULL DEFAULT '',
         rango TEXT DEFAULT 'Sin Rango (Pendiente)',
         rol TEXT DEFAULT 'empleado',
         permisos_custom TEXT DEFAULT '',
@@ -32,12 +34,19 @@ const db = createClient({
       )
     `);
 
-    try { await db.execute("ALTER TABLE usuarios ADD COLUMN discord_id TEXT DEFAULT 'N/A'"); } catch (e) {}
-    try { await db.execute("ALTER TABLE usuarios ADD COLUMN horas_semana TEXT DEFAULT ''"); } catch (e) {}
-    try { await db.execute("ALTER TABLE usuarios ADD COLUMN fecha_ingreso TEXT DEFAULT ''"); } catch (e) {}
-    try { await db.execute("ALTER TABLE usuarios ADD COLUMN permisos_custom TEXT DEFAULT ''"); } catch (e) {}
+    const alterUsuarios = [
+      "ALTER TABLE usuarios ADD COLUMN discord_id TEXT DEFAULT 'N/A'",
+      "ALTER TABLE usuarios ADD COLUMN discord_username TEXT DEFAULT ''",
+      "ALTER TABLE usuarios ADD COLUMN discord_nick TEXT DEFAULT ''",
+      "ALTER TABLE usuarios ADD COLUMN avatar_url TEXT DEFAULT ''",
+      "ALTER TABLE usuarios ADD COLUMN horas_semana TEXT DEFAULT ''",
+      "ALTER TABLE usuarios ADD COLUMN fecha_ingreso TEXT DEFAULT ''",
+      "ALTER TABLE usuarios ADD COLUMN permisos_custom TEXT DEFAULT ''"
+    ];
+    for (const sql of alterUsuarios) {
+      try { await db.execute(sql); } catch (e) {}
+    }
 
-    // 2. ASCENSOS & EVALUACIONES (Con fecha_warn para medir antigüedad del WARN)
     await db.execute(`
       CREATE TABLE IF NOT EXISTS registro_ascensos (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -60,14 +69,18 @@ const db = createClient({
       )
     `);
 
-    try { await db.execute("ALTER TABLE registro_ascensos ADD COLUMN estado TEXT DEFAULT 'Activo'"); } catch (e) {}
-    try { await db.execute("ALTER TABLE registro_ascensos ADD COLUMN fecha_ingreso TEXT DEFAULT ''"); } catch (e) {}
-    try { await db.execute("ALTER TABLE registro_ascensos ADD COLUMN descripcion TEXT DEFAULT ''"); } catch (e) {}
-    try { await db.execute("ALTER TABLE registro_ascensos ADD COLUMN rango_postular TEXT DEFAULT ''"); } catch (e) {}
-    try { await db.execute("ALTER TABLE registro_ascensos ADD COLUMN rango_propuesto TEXT DEFAULT ''"); } catch (e) {}
-    try { await db.execute("ALTER TABLE registro_ascensos ADD COLUMN fecha_warn TEXT DEFAULT ''"); } catch (e) {}
+    const alterAscensos = [
+      "ALTER TABLE registro_ascensos ADD COLUMN estado TEXT DEFAULT 'Activo'",
+      "ALTER TABLE registro_ascensos ADD COLUMN fecha_ingreso TEXT DEFAULT ''",
+      "ALTER TABLE registro_ascensos ADD COLUMN descripcion TEXT DEFAULT ''",
+      "ALTER TABLE registro_ascensos ADD COLUMN rango_postular TEXT DEFAULT ''",
+      "ALTER TABLE registro_ascensos ADD COLUMN rango_propuesto TEXT DEFAULT ''",
+      "ALTER TABLE registro_ascensos ADD COLUMN fecha_warn TEXT DEFAULT ''"
+    ];
+    for (const sql of alterAscensos) {
+      try { await db.execute(sql); } catch (e) {}
+    }
 
-    // 3. FORMACIONES Y LIMBO DE ASPIRANTES
     await db.execute(`
       CREATE TABLE IF NOT EXISTS registro_formaciones (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -96,7 +109,6 @@ const db = createClient({
       )
     `);
 
-    // 4. COORDINACIÓN (Soporte para capturas .PNG y limpieza en cierre semanal)
     await db.execute(`
       CREATE TABLE IF NOT EXISTS registro_coordinacion (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -117,15 +129,19 @@ const db = createClient({
       )
     `);
 
-    try { await db.execute("ALTER TABLE registro_coordinacion ADD COLUMN horas_semana TEXT DEFAULT ''"); } catch (e) {}
-    try { await db.execute("ALTER TABLE registro_coordinacion ADD COLUMN desempeno TEXT DEFAULT 'Excelente'"); } catch (e) {}
-    try { await db.execute("ALTER TABLE registro_coordinacion ADD COLUMN pdf_feedback TEXT DEFAULT ''"); } catch (e) {}
-    try { await db.execute("ALTER TABLE registro_coordinacion ADD COLUMN nombre_pdf TEXT DEFAULT ''"); } catch (e) {}
-    try { await db.execute("ALTER TABLE registro_coordinacion ADD COLUMN png_feedback TEXT DEFAULT ''"); } catch (e) {}
-    try { await db.execute("ALTER TABLE registro_coordinacion ADD COLUMN nombre_png TEXT DEFAULT ''"); } catch (e) {}
-    try { await db.execute("ALTER TABLE registro_coordinacion ADD COLUMN rango_postular TEXT DEFAULT 'Supervisor'"); } catch (e) {}
+    const alterCoord = [
+      "ALTER TABLE registro_coordinacion ADD COLUMN horas_semana TEXT DEFAULT ''",
+      "ALTER TABLE registro_coordinacion ADD COLUMN desempeno TEXT DEFAULT 'Excelente'",
+      "ALTER TABLE registro_coordinacion ADD COLUMN pdf_feedback TEXT DEFAULT ''",
+      "ALTER TABLE registro_coordinacion ADD COLUMN nombre_pdf TEXT DEFAULT ''",
+      "ALTER TABLE registro_coordinacion ADD COLUMN png_feedback TEXT DEFAULT ''",
+      "ALTER TABLE registro_coordinacion ADD COLUMN nombre_png TEXT DEFAULT ''",
+      "ALTER TABLE registro_coordinacion ADD COLUMN rango_postular TEXT DEFAULT 'Supervisor'"
+    ];
+    for (const sql of alterCoord) {
+      try { await db.execute(sql); } catch (e) {}
+    }
 
-    // 5. TESORERÍA & PAGOS
     await db.execute(`
       CREATE TABLE IF NOT EXISTS registro_pagos (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -141,7 +157,6 @@ const db = createClient({
       )
     `);
 
-    // 6. ESTADO DE TABLAS LISTAS + SELECCIÓN MANUAL DE EMS DE LA SEMANA
     await db.execute(`
       CREATE TABLE IF NOT EXISTS control_tablas_listas (
         jefatura TEXT PRIMARY KEY,
@@ -154,19 +169,22 @@ const db = createClient({
       )
     `);
 
-    try { await db.execute("ALTER TABLE control_tablas_listas ADD COLUMN ems_semana_nombre TEXT DEFAULT ''"); } catch (e) {}
-    try { await db.execute("ALTER TABLE control_tablas_listas ADD COLUMN ems_semana_discord TEXT DEFAULT ''"); } catch (e) {}
-    try { await db.execute("ALTER TABLE control_tablas_listas ADD COLUMN ems_semana_horas TEXT DEFAULT ''"); } catch (e) {}
+    const alterControl = [
+      "ALTER TABLE control_tablas_listas ADD COLUMN ems_semana_nombre TEXT DEFAULT ''",
+      "ALTER TABLE control_tablas_listas ADD COLUMN ems_semana_discord TEXT DEFAULT ''",
+      "ALTER TABLE control_tablas_listas ADD COLUMN ems_semana_horas TEXT DEFAULT ''"
+    ];
+    for (const sql of alterControl) {
+      try { await db.execute(sql); } catch (e) {}
+    }
 
-    const jefaturas = ['cirugia', 'medicina', 'enfermeria', 'formaciones'];
-    for (const j of jefaturas) {
+    for (const j of ['cirugia', 'medicina', 'enfermeria', 'formaciones']) {
       await db.execute({
         sql: "INSERT OR IGNORE INTO control_tablas_listas (jefatura, esta_lista, fecha_hora_mexico, marcado_por, ems_semana_nombre, ems_semana_discord, ems_semana_horas) VALUES (?, 0, '', '', '', '', '')",
         args: [j]
       });
     }
 
-    // 7. HISTORIAL DE DESPIDOS (Control de Bajas)
     await db.execute(`
       CREATE TABLE IF NOT EXISTS historial_despidos (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -181,7 +199,6 @@ const db = createClient({
       )
     `);
 
-    // 8. HISTORIAL DEL ÚLTIMO REPORTE SEMANAL
     await db.execute(`
       CREATE TABLE IF NOT EXISTS historial_reportes (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -191,7 +208,6 @@ const db = createClient({
       )
     `);
 
-    // 9. CONFIGURACIÓN DEL SISTEMA (2 WEBHOOKS: OFICIAL Y PRUEBAS)
     await db.execute(`
       CREATE TABLE IF NOT EXISTS configuracion_sistema (
         clave TEXT PRIMARY KEY,
@@ -209,7 +225,7 @@ const db = createClient({
       args: [process.env.DISCORD_WEBHOOK_TEST_URL || '']
     });
 
-    console.log("[DB] Base de datos verificada y sincronizada al 100%.");
+    console.log("[DB] Base de datos EMS verificada y lista.");
   } catch (err) {
     console.error("[DB ERROR]:", err.message);
   }
