@@ -996,7 +996,7 @@ function generarResumenReporte(repRaw) {
   const nOp = Object.values(r.ascensosOperativa || {}).reduce((acc, arr) => acc + (arr ? arr.length : 0), 0);
   const nMed = Object.values(r.ascensosMedica || {}).reduce((acc, arr) => acc + (arr ? arr.length : 0), 0);
   const nBonos = (r.bonos50k || []).length + (r.bonos100k || []).length;
-  return `📊 <strong>Resumen (${escHtml(r.fecha || '')}):</strong> ${nOp + nMed} ascensos médicos/operativos · ${nEsp} especiales · ${nExp} expulsados · ${nInact} inactividad · ${nDesc} descensos · ${nBonos} bonos por horas.`;
+  return `📊 <strong>Resumen (${escHtml(r.fecha || '')}):</strong> ${nOp + nMed} ascensos médicos/operativos · ${nEsp} especiales · ${nExp} expulsados · ${nInact} inactividad (WARN) · ${nDesc} descensos · ${nBonos} bonos por horas.`;
 }
 
 function formatoTagUsuario(persona, incluirSalto = false) {

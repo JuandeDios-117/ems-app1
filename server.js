@@ -740,8 +740,14 @@ async function construirDatosCierreSemanal() {
       reporte.expulsados.push({ id: item.id, nombre: item.nombre, discord_id: item.discord_id, rango_anterior: item.rango_actual, jefatura: item.jefatura, descripcion: item.descripcion });
       continue;
     }
-    if (item.faltas === 'WARN' || (h < 6 && (item.estado || 'Activo') === 'Activo' && !(item.descripcion || '').includes('PRUEBA_ACTIVA'))) {
-      reporte.inactividad.push({ nombre: item.nombre, discord_id: item.discord_id, rango_actual: item.rango_actual, horas: item.horas_semana || '00:00 HRS', motivo: item.faltas === 'WARN' ? `WARN (${item.fecha_warn || hoy})` : 'Baja actividad' });
+    if (item.faltas === 'WARN') {
+      reporte.inactividad.push({
+        nombre: item.nombre,
+        discord_id: item.discord_id,
+        rango_actual: item.rango_actual,
+        horas: item.horas_semana || '00:00 HRS',
+        motivo: `WARN (${item.fecha_warn || hoy})`
+      });
     }
     activos.push(item);
     if (h >= 50) reporte.bonos100k.push({ nombre: item.nombre, discord_id: item.discord_id, horas: item.horas_semana, rango: item.rango_actual, monto: 100000 });
