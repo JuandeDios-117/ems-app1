@@ -230,6 +230,7 @@ body {
 .discord-h2 { font-size: 1.05rem; font-weight: 800; color: #fff; margin: 10px 0 4px; }
 .discord-hr { color: #80848e; letter-spacing: 1px; margin: 10px 0; }
 
+/* CHIPS DE ROLES ESTILO PERFIL DE DISCORD */
 .role-chip-preview {
   display: inline-flex;
   align-items: center;
@@ -240,6 +241,26 @@ body {
   font-weight: 700;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.05);
+}
+
+.dc-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #1e1f22;
+  border: 1px solid #383a40;
+  color: #dbdee1;
+}
+
+.dc-role-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 
 div:where(.swal2-container).swal2-backdrop-show {

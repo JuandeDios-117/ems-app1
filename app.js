@@ -8,13 +8,9 @@ let cacheDespidosGlobal = [];
 let cacheCatalogoRoles = [];
 let cacheReglasBot = [];
 let cachePreviewBot = [];
+let cacheConfigSistema = {};
 let ultimoReporteSemanal = null;
 let debounceTimers = {};
-
-const ROLE_ESCALA_CIRUGIA = '1489804255672926272';
-const ROLE_ESCALA_MEDICINA = '1485395813965238362';
-const ROLE_MIEMBRO_EMS = '1485606548364464309';
-const CANAL_DIRECCION_ID = '1495794084009349394';
 
 const FALLBACK_DISCORD_ROLES = {
   "Auxiliar de Enfermería": "1485396855419441333",
@@ -121,6 +117,15 @@ const JEFATURAS = [
   { id: 'enfermeria', tituloNav: '💉 ENFERMERÍA & BÁSICA', titulo: '💉 Escala Básica y Dirección de Enfermería', colorBorde: 'border-emerald-500', colorHeader: 'bg-emerald-950/40 text-emerald-200', colorTexto: 'text-emerald-400' }
 ];
 
+const AREAS_BOT_OPTIONS = [
+  { id: 'basica', label: 'Escala Básica' },
+  { id: 'enfermeria', label: 'Escala Enfermería' },
+  { id: 'clinica', label: 'Área Clínica' },
+  { id: 'supervisor', label: 'Supervisor/a' },
+  { id: 'coordinador', label: 'Coordinador/a' },
+  { id: 'jefatura', label: 'Jefatura General' }
+];
+
 const Notif = {
   exito: (msg, titulo = "¡Operación Exitosa!") => Swal.fire({ icon: 'success', title: titulo, text: msg, customClass: { popup: 'swal-dark-ems' }, confirmButtonColor: '#ec4899' }),
   error: (msg, titulo = "Atención") => Swal.fire({ icon: 'error', title: titulo, text: msg, customClass: { popup: 'swal-dark-ems' }, confirmButtonColor: '#e11d48' }),
@@ -145,6 +150,11 @@ function escHtml(str) {
 function obtenerNombreServidorDiscord(u) {
   if (!u) return 'Usuario';
   return (u.discord_nick && u.discord_nick.trim()) || (u.nombre && u.nombre.trim()) || u.discord_username || u.usuario || 'Usuario';
+}
+
+function getSysVal(clave, fallback = '') {
+  const v = cacheConfigSistema[clave];
+  return (v !== undefined && String(v).trim() !== '') ? String(v).trim() : fallback;
 }
 
 function obtenerReglaBot(rango) {
@@ -174,7 +184,24 @@ function construirApodoPreview(nombreBase, prefijo) {
 function obtenerInfoRolCatalogo(roleId) {
   const idClean = String(roleId || '').replace(/\D/g, '');
   if (!idClean) return null;
-  return cacheCatalogoRoles.find(r => r.role_id === idClean) || { nombre: `Rol ${idClean.slice(-4)}`, role_id: idClean, color: '#f472b6' };
+  const enCat = cacheCatalogoRoles.find(r => r.role_id === idClean);
+  if (enCat) return enCat;
+
+  const nombresEspeciales = [
+    { key: 'bot_sep_basica', nombre: '────✧ESCALA BÁSICA✧────', color: '#9ca3af' },
+    { key: 'bot_sep_enfermeria', nombre: '────✧ESCALA ENFERMERÍA✧────', color: '#9ca3af' },
+    { key: 'bot_sep_clinica', nombre: '────✧ÁREA CLÍNICA✧────', color: '#9ca3af' },
+    { key: 'bot_sep_coordinacion', nombre: '────✧COORDINACIÓN✧────', color: '#9ca3af' },
+    { key: 'bot_sep_jefatura', nombre: '────✧JEFATURA GENERAL✧────', color: '#9ca3af' },
+    { key: 'bot_rol_admin_interna', nombre: 'Administración interna EMS', color: '#38bdf8' },
+    { key: 'bot_rol_escala_cirugia', nombre: '『🥼』・ Escala Cirugía', color: '#a78bfa' },
+    { key: 'bot_rol_escala_medicina', nombre: '『🩺』・ Escala Medicina', color: '#60a5fa' },
+    { key: 'bot_rol_miembro_ems', nombre: '『🚑』・ Miembro de EMS', color: '#ef4444' }
+  ];
+  for (const item of nombresEspeciales) {
+    if (getSysVal(item.key) === idClean) return { nombre: item.nombre, role_id: idClean, color: item.color };
+  }
+  return { nombre: `Rol ${idClean.slice(-4)}`, role_id: idClean, color: '#f472b6' };
 }
 
 async function apiFetch(url, options = {}) {
@@ -690,8 +717,8 @@ function cambiarPestana(pestana) {
   if (pestana === 'pagos' && tieneAccesoTesoreria()) cargarPagos();
   if (pestana === 'censo') cargarCensoGeneral();
   if (pestana === 'despidos') cargarDespidos();
-  if (pestana === 'botconfig') { cargarConfigBot().then(cargarPreviewCambiosBot); }
-  if (pestana === 'admin') { cargarGestionAdmin(); cargarWebhookConfig(); }
+  if (pestana === 'botconfig') cargarConfigBot().then(cargarPreviewCambiosBot);
+  if (pestana === 'admin') { cargarGestionAdmin(); cargarConfigBot(); }
 }
 
 async function abrirModalMiPerfil() {
@@ -714,7 +741,7 @@ async function abrirModalMiPerfil() {
 }
 
 // =========================================================================
-// APARTADO: CATÁLOGO DE ROLES, PREFIJOS DE APODO Y PREVISUALIZACIÓN DEL BOT
+// BOT: SEPARADORES, CANALES POR ID, CATÁLOGO DE ROLES Y VISTA PREVIA
 // =========================================================================
 
 async function cargarConfigBot() {
@@ -722,8 +749,68 @@ async function cargarConfigBot() {
   if (!data) return;
   cacheCatalogoRoles = Array.isArray(data.catalogo) ? data.catalogo : [];
   cacheReglasBot = Array.isArray(data.reglas) ? data.reglas : [];
+  cacheConfigSistema = data.sistema || {};
+
+  const mapInputs = {
+    cfgSepBasica: 'bot_sep_basica',
+    cfgSepEnfermeria: 'bot_sep_enfermeria',
+    cfgSepClinica: 'bot_sep_clinica',
+    cfgSepCoordinacion: 'bot_sep_coordinacion',
+    cfgSepJefatura: 'bot_sep_jefatura',
+    cfgRolAdminInterna: 'bot_rol_admin_interna',
+    cfgRolEscalaCirugia: 'bot_rol_escala_cirugia',
+    cfgRolEscalaMedicina: 'bot_rol_escala_medicina',
+    cfgRolMiembroEms: 'bot_rol_miembro_ems',
+    cfgCanalDireccion: 'bot_canal_direccion',
+    inputCanalPruebas: 'bot_canal_pruebas',
+    inputCanalOficial: 'bot_canal_oficial'
+  };
+
+  Object.entries(mapInputs).forEach(([elId, key]) => {
+    const el = document.getElementById(elId);
+    if (el && cacheConfigSistema[key] !== undefined) el.value = cacheConfigSistema[key];
+  });
+
   renderizarCatalogoRoles();
   renderizarTablaReglasBot();
+}
+
+async function guardarSeparadoresYBase() {
+  const payload = {
+    bot_sep_basica: (document.getElementById('cfgSepBasica')?.value || '').replace(/\D/g, ''),
+    bot_sep_enfermeria: (document.getElementById('cfgSepEnfermeria')?.value || '').replace(/\D/g, ''),
+    bot_sep_clinica: (document.getElementById('cfgSepClinica')?.value || '').replace(/\D/g, ''),
+    bot_sep_coordinacion: (document.getElementById('cfgSepCoordinacion')?.value || '').replace(/\D/g, ''),
+    bot_sep_jefatura: (document.getElementById('cfgSepJefatura')?.value || '').replace(/\D/g, ''),
+    bot_rol_admin_interna: (document.getElementById('cfgRolAdminInterna')?.value || '').replace(/\D/g, ''),
+    bot_rol_escala_cirugia: (document.getElementById('cfgRolEscalaCirugia')?.value || '').replace(/\D/g, ''),
+    bot_rol_escala_medicina: (document.getElementById('cfgRolEscalaMedicina')?.value || '').replace(/\D/g, ''),
+    bot_rol_miembro_ems: (document.getElementById('cfgRolMiembroEms')?.value || '').replace(/\D/g, ''),
+    bot_canal_direccion: (document.getElementById('cfgCanalDireccion')?.value || '').replace(/\D/g, '')
+  };
+
+  const resp = await apiPost('/api/bot/sistema', payload);
+  const data = await resp.json().catch(() => ({}));
+  if (resp.ok) {
+    await cargarConfigBot();
+    await cargarPreviewCambiosBot();
+    Notif.exito(data.message || "Separadores y roles base guardados.");
+  } else {
+    Notif.error(data.error || "No se pudo guardar la configuración.");
+  }
+}
+
+async function guardarCanalesBot() {
+  const bot_canal_pruebas = (document.getElementById('inputCanalPruebas')?.value || '').replace(/\D/g, '');
+  const bot_canal_oficial = (document.getElementById('inputCanalOficial')?.value || '').replace(/\D/g, '');
+  const resp = await apiPost('/api/bot/sistema', { bot_canal_pruebas, bot_canal_oficial });
+  const data = await resp.json().catch(() => ({}));
+  if (resp.ok) {
+    await cargarConfigBot();
+    Notif.exito(data.message || "IDs de canales del bot guardados.");
+  } else {
+    Notif.error(data.error || "No se pudieron guardar los canales.");
+  }
 }
 
 function renderizarCatalogoRoles() {
@@ -756,14 +843,14 @@ async function agregarRolCatalogo() {
     document.getElementById('catRolNombre').value = '';
     document.getElementById('catRolId').value = '';
     await cargarConfigBot();
-    Notif.exito("Rol agregado al catálogo. Ya puedes seleccionarlo en cualquier ascenso.");
+    Notif.exito("Rol agregado al catálogo.");
   } else {
     Notif.error(data.error || "No se pudo agregar el rol.");
   }
 }
 
 async function eliminarRolCatalogo(id) {
-  if (!(await Notif.confirmar("¿Eliminar este rol del catálogo?", "Podrás volver a agregarlo cuando quieras."))) return;
+  if (!(await Notif.confirmar("¿Eliminar este rol del catálogo?"))) return;
   await apiDelete(`/api/bot/catalogo/${id}`);
   await cargarConfigBot();
 }
@@ -772,7 +859,7 @@ function renderizarTablaReglasBot() {
   const tbody = document.getElementById('cuerpoTablaConfigBot');
   if (!tbody) return;
   if (!cacheReglasBot.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-zinc-500 italic">Cargando reglas...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-zinc-500 italic">Cargando reglas...</td></tr>`;
     return;
   }
 
@@ -791,17 +878,24 @@ function renderizarTablaReglasBot() {
     `).join('');
 
     const ejemploApodo = construirApodoPreview('Mark Guerrero', regla.prefijo);
+    const areaActual = regla.area || 'basica';
+
     return `
       <tr class="fluid-row">
         <td class="fluid-td font-bold text-white text-xs">${escHtml(regla.rango)}</td>
         <td class="fluid-td">
+          <select id="botAreaSel-${idx}" class="input-ems px-2 py-1.5 rounded-xl text-[11px] font-bold text-sky-300 w-full">
+            ${AREAS_BOT_OPTIONS.map(a => `<option value="${a.id}" ${areaActual === a.id ? 'selected' : ''}>${a.label}</option>`).join('')}
+          </select>
+        </td>
+        <td class="fluid-td">
           <input type="text" id="botPrefijo-${idx}" value="${escHtml(regla.prefijo || '')}" placeholder="[AUX]"
                  oninput="actualizarEjemploApodo(${idx})"
-                 class="input-ems px-2.5 py-1.5 rounded-xl font-mono-code font-bold text-amber-300 text-xs w-full">
+                 class="input-ems px-2 py-1.5 rounded-xl font-mono-code font-bold text-amber-300 text-xs w-full">
         </td>
         <td class="fluid-td font-mono-code text-xs text-emerald-300" id="botEjemplo-${idx}">${escHtml(ejemploApodo)}</td>
         <td class="fluid-td">
-          <select id="botRoleSel-${idx}" class="input-ems px-2.5 py-1.5 rounded-xl text-xs font-bold text-pink-200 w-full">
+          <select id="botRoleSel-${idx}" class="input-ems px-2 py-1.5 rounded-xl text-xs font-bold text-pink-200 w-full">
             ${opcionesRol(regla.role_id || '')}
           </select>
         </td>
@@ -823,26 +917,34 @@ function actualizarEjemploApodo(idx) {
 }
 
 async function guardarReglaBot(idx, rango) {
+  const area = document.getElementById(`botAreaSel-${idx}`)?.value || 'basica';
   const prefijo = (document.getElementById(`botPrefijo-${idx}`)?.value || '').trim();
   const role_id = (document.getElementById(`botRoleSel-${idx}`)?.value || '').trim();
   const roles_extra_ids = Array.from(document.querySelectorAll(`.chk-extra-bot-${idx}:checked`)).map(c => c.value).join(',');
 
-  const resp = await apiPut(`/api/bot/reglas/${encodeURIComponent(rango)}`, { prefijo, role_id, roles_extra_ids });
+  const resp = await apiPut(`/api/bot/reglas/${encodeURIComponent(rango)}`, { area, prefijo, role_id, roles_extra_ids });
   const data = await resp.json().catch(() => ({}));
   if (resp.ok) {
     await cargarConfigBot();
     cargarTablas();
     cargarPreviewCambiosBot();
-    Notif.exito(`Regla guardada para ${rango} (${prefijo || 'sin prefijo'}).`);
+    Notif.exito(`Regla guardada para ${rango}.`);
   } else {
     Notif.error(data.error || "No se pudo guardar la regla.");
   }
 }
 
+function renderRolePillHtml(roleId, prefix = '') {
+  const info = obtenerInfoRolCatalogo(roleId);
+  const color = info?.color || '#9ca3af';
+  const label = info?.nombre || roleId;
+  return `<span class="dc-role-pill"><span class="dc-role-dot" style="background:${escHtml(color)};"></span><span>${escHtml(prefix)}${escHtml(label)}</span></span>`;
+}
+
 async function cargarPreviewCambiosBot() {
   const tbody = document.getElementById('cuerpoTablaPreviewBot');
   const countEl = document.getElementById('countCambiosBot');
-  if (tbody) tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-zinc-400 text-xs">Consultando apodos actuales en Discord...</td></tr>`;
+  if (tbody) tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-zinc-400 text-xs">Consultando perfiles actuales en Discord...</td></tr>`;
 
   const data = await apiFetch('/api/bot/preview-cambios');
   cachePreviewBot = Array.isArray(data?.cambios) ? data.cambios : [];
@@ -855,15 +957,9 @@ async function cargarPreviewCambiosBot() {
   }
 
   tbody.innerHTML = cachePreviewBot.map(c => {
-    const rolesPutHtml = (c.roles_agregar || []).map(rid => {
-      const info = obtenerInfoRolCatalogo(rid);
-      return `<span class="role-chip-preview" style="color:${escHtml(info?.color || '#86efac')};">+ ${escHtml(info?.nombre || rid)}</span>`;
-    }).join(' ') || '<span class="text-zinc-500 text-xs">Ninguno</span>';
-
-    const rolesDelHtml = (c.roles_quitar || []).map(rid => {
-      const info = obtenerInfoRolCatalogo(rid);
-      return `<span class="role-chip-preview text-rose-300">- ${escHtml(info?.nombre || rid)}</span>`;
-    }).join(' ') || '<span class="text-zinc-500 text-xs">Ninguno</span>';
+    const listaPerfil = (c.roles_perfil_final && c.roles_perfil_final.length) ? c.roles_perfil_final : (c.roles_agregar || []);
+    const rolesAddHtml = listaPerfil.map(rid => renderRolePillHtml(rid, '')).join(' ') || '<span class="text-zinc-500 text-xs">Ninguno</span>';
+    const rolesDelHtml = (c.roles_quitar || []).map(rid => renderRolePillHtml(rid, '− ')).join(' ') || '<span class="text-zinc-500 text-xs">Ninguno</span>';
 
     const saltoTag = c.salto >= 2 ? `<span class="text-[10px] font-black bg-pink-500/30 text-pink-200 px-1.5 py-0.5 rounded ml-1">X${c.salto}</span>` : '';
     const sinIdTag = !c.tiene_discord_valido ? `<span class="text-[10px] text-amber-300 block">⚠️ Sin Discord ID</span>` : '';
@@ -880,41 +976,15 @@ async function cargarPreviewCambiosBot() {
           <div class="text-zinc-400 line-through">${escHtml(c.apodo_actual)}</div>
           <div class="text-emerald-300 font-bold">➔ ${escHtml(c.apodo_nuevo)}</div>
         </td>
-        <td class="fluid-td"><div class="flex flex-wrap gap-1">${rolesPutHtml}</div></td>
+        <td class="fluid-td"><div class="flex flex-wrap gap-1">${rolesAddHtml}</div></td>
         <td class="fluid-td"><div class="flex flex-wrap gap-1">${rolesDelHtml}</div></td>
       </tr>
     `;
   }).join('');
 }
 
-async function ejecutarCambiosBotAhora() {
-  if (!cachePreviewBot.length) return Notif.error("No hay cambios pendientes para aplicar con el bot.");
-  const ok = await Notif.confirmar(
-    `🤖 ¿Aplicar ${cachePreviewBot.length} cambio(s) de apodo y roles en Discord?`,
-    "El bot actualizará el apodo con el nuevo prefijo entre corchetes y pondrá/quitará los roles configurados en tu servidor."
-  );
-  if (!ok) return;
-
-  const btn = document.getElementById('btnEjecutarBotAhora');
-  const txtOrig = btn ? btn.innerText : '';
-  if (btn) { btn.disabled = true; btn.innerText = '⏳ Aplicando en Discord...'; }
-
-  try {
-    const resp = await apiPost('/api/bot/aplicar-cambios', {});
-    const data = await resp.json().catch(() => ({}));
-    if (resp.ok) {
-      Notif.exito(data.message || "Cambios aplicados en Discord.");
-      await cargarPreviewCambiosBot();
-    } else {
-      Notif.error(data.error || "Error aplicando cambios con el bot.");
-    }
-  } finally {
-    if (btn) { btn.disabled = false; btn.innerText = txtOrig; }
-  }
-}
-
 // =========================================================================
-// PREVISUALIZACIÓN VISUAL ESTILO DISCORD + RESUMEN (SIN PDF)
+// PREVISUALIZACIÓN DEL MENSAJE DEL BOT Y APLICAR CAMBIOS (SIN WEBHOOKS)
 // =========================================================================
 
 function generarResumenReporte(repRaw) {
@@ -926,7 +996,7 @@ function generarResumenReporte(repRaw) {
   const nOp = Object.values(r.ascensosOperativa || {}).reduce((acc, arr) => acc + (arr ? arr.length : 0), 0);
   const nMed = Object.values(r.ascensosMedica || {}).reduce((acc, arr) => acc + (arr ? arr.length : 0), 0);
   const nBonos = (r.bonos50k || []).length + (r.bonos100k || []).length;
-  return `📊 <strong>Resumen del reporte (${escHtml(r.fecha || '')}):</strong> ${nOp + nMed} ascensos médicos/operativos · ${nEsp} especiales · ${nExp} expulsados · ${nInact} inactividad · ${nDesc} descensos · ${nBonos} bonos por horas.`;
+  return `📊 <strong>Resumen (${escHtml(r.fecha || '')}):</strong> ${nOp + nMed} ascensos médicos/operativos · ${nEsp} especiales · ${nExp} expulsados · ${nInact} inactividad · ${nDesc} descensos · ${nBonos} bonos por horas.`;
 }
 
 function formatoTagUsuario(persona, incluirSalto = false) {
@@ -973,6 +1043,10 @@ function normalizarObjetoReporte(repRaw) {
 
 function construirTextoPlantillaDiscord(repRaw) {
   const rep = normalizarObjetoReporte(repRaw);
+  const roleCirugia = getSysVal('bot_rol_escala_cirugia', '1489804255672926272');
+  const roleMedicina = getSysVal('bot_rol_escala_medicina', '1485395813965238362');
+  const roleMiembro = getSysVal('bot_rol_miembro_ems', '1485606548364464309');
+  const canalDireccion = getSysVal('bot_canal_direccion', '1495794084009349394');
 
   const expTxt = rep.expulsados.length ? rep.expulsados.map(x => formatoTagUsuario(x)).join('\n') : '—';
   const inactTxt = rep.inactividad.length ? rep.inactividad.map(x => formatoTagUsuario(x)).join('\n') : '—';
@@ -1037,7 +1111,7 @@ ${opEsp}
 ## 🎓 ÁREA MÉDICA
 
 **ASCENSO A ${obtenerMencionRolPorRango("Estudiante")}**
-*Recuerden hacer sus selecciones de <@&${ROLE_ESCALA_CIRUGIA}> / <@&${ROLE_ESCALA_MEDICINA}> abriendo un ticket en #🎫・contactar-jefatura*
+*Recuerden hacer sus selecciones de <@&${roleCirugia}> / <@&${roleMedicina}> abriendo un ticket en #🎫・contactar-jefatura*
 ${medEst}
 
 **ASCENSO A ${obtenerMencionRolPorRango("Interno/a")}**
@@ -1066,9 +1140,9 @@ ${bloqueBonos}
 
 ***🏆 Reconocimiento especial al miembro que destacó durante la semana por su esfuerzo, actividad y compromiso dentro del EMS.***
 
-<@&${ROLE_MIEMBRO_EMS}>
+<@&${roleMiembro}>
 
-# CUALQUIER DUDA SOBRE SU ASCENSO POR FAVOR ABRAN TICKET EN DIRECCION <#${CANAL_DIRECCION_ID}>`;
+# CUALQUIER DUDA SOBRE SU ASCENSO POR FAVOR ABRAN TICKET EN DIRECCION <#${canalDireccion}>`;
 }
 
 function construirMapaNombresPorDiscordId() {
@@ -1093,6 +1167,7 @@ function renderizarPreviewVisualDesdeTexto() {
   if (!cont) return;
 
   const mapaUsuarios = construirMapaNombresPorDiscordId();
+  const canalDireccion = getSysVal('bot_canal_direccion', '1495794084009349394');
 
   const formatearInline = (lineaRaw) => {
     let s = escHtml(lineaRaw);
@@ -1105,7 +1180,7 @@ function renderizarPreviewVisualDesdeTexto() {
       return `<span class="discord-mention-user">@${escHtml(nombre)}</span>`;
     });
     s = s.replace(/&lt;#(\d+)&gt;/g, (_, cid) => {
-      const label = cid === CANAL_DIRECCION_ID ? '#├・🎫・contactar-direccion' : `#canal-${cid.slice(-4)}`;
+      const label = cid === canalDireccion ? '#├・🎫・contactar-direccion' : `#canal-${cid.slice(-4)}`;
       return `<span class="discord-mention-channel">${escHtml(label)}</span>`;
     });
     s = s.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
@@ -1114,7 +1189,7 @@ function renderizarPreviewVisualDesdeTexto() {
     return s;
   };
 
-  const html = txt.split('\n').map(linea => {
+  cont.innerHTML = txt.split('\n').map(linea => {
     const trimmed = linea.trim();
     if (!trimmed) return '<div style="height:6px;"></div>';
     if (trimmed.startsWith('━━━')) return `<div class="discord-hr">${escHtml(trimmed)}</div>`;
@@ -1122,8 +1197,6 @@ function renderizarPreviewVisualDesdeTexto() {
     if (trimmed.startsWith('## ')) return `<div class="discord-h2">${formatearInline(trimmed.slice(3))}</div>`;
     return `<div>${formatearInline(linea)}</div>`;
   }).join('');
-
-  cont.innerHTML = html;
 }
 
 function cambiarModoPreviewReporte(modo) {
@@ -1152,7 +1225,12 @@ function cerrarModalReporte() { document.getElementById('modalReporteAscensos').
 
 function copiarPlantillaDiscord() {
   const ta = document.getElementById('txtPlantillaDiscord');
-  navigator.clipboard.writeText(ta.value);
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(ta.value);
+  } else {
+    ta.select();
+    document.execCommand('copy');
+  }
   Notif.exito("Mensaje copiado al portapapeles.");
 }
 
@@ -1163,29 +1241,54 @@ async function iniciarFlujoCierreSemanalConPrueba() {
   mostrarModalReporteAscensos(res.reporte, true);
 }
 
+async function enviarMensajePorBot(tipoDestino = 'pruebas') {
+  const contenido = (document.getElementById('txtPlantillaDiscord')?.value || '').trim();
+  if (!contenido) return Notif.error("El mensaje está vacío.");
+
+  const esPruebas = tipoDestino === 'pruebas';
+  const ok = await Notif.confirmar(
+    esPruebas ? "🧪 ¿Enviar mensaje al Canal de Pruebas con el Bot?" : "🚀 ¿Publicar mensaje en el Canal Oficial con el Bot?",
+    "El bot publicará exactamente el texto de la vista previa en el ID de canal configurado."
+  );
+  if (!ok) return;
+
+  const resp = await apiPost('/api/bot/enviar-mensaje', { contenido, tipo: tipoDestino });
+  const data = await resp.json().catch(() => ({}));
+  if (resp.ok) Notif.exito(data.message);
+  else Notif.error(data.error || "El bot no pudo enviar el mensaje.");
+}
+
 async function confirmarYAplicarCierreDefinitivo() {
   const aplicarBot = Boolean(document.getElementById('chkAplicarBotEnCierre')?.checked);
-  const ok = await Notif.confirmar(
-    "⚡ ¿Aplicar Cierre Semanal Definitivo?",
-    aplicarBot
-      ? "Se aplicarán los ascensos en las tablas, el bot cambiará apodos y roles en Discord, se archivarán despidos y se reiniciarán las horas."
-      : "Se aplicarán los ascensos en las tablas, se archivarán despidos y se reiniciarán las horas (sin tocar Discord)."
-  );
+  const publicarMensaje = Boolean(document.getElementById('chkPublicarMensajeEnCierre')?.checked);
+  const contenidoMensaje = (document.getElementById('txtPlantillaDiscord')?.value || '').trim();
+
+  const detalles = [];
+  if (aplicarBot) detalles.push("cambiará apodos y roles en Discord");
+  if (publicarMensaje) detalles.push("publicará el anuncio en el Canal Oficial");
+  detalles.push("actualizará las tablas, archivará despidos y reiniciará horas");
+
+  const ok = await Notif.confirmar("⚡ ¿Aplicar Todos los Cambios?", `El bot ${detalles.join(', ')}.`);
   if (!ok) return;
 
   const btn = document.getElementById('btnConfirmarCierreDefinitivo');
   const txtOrig = btn ? btn.innerText : '';
-  if (btn) { btn.disabled = true; btn.innerText = '⏳ Aplicando...'; }
+  if (btn) { btn.disabled = true; btn.innerText = '⏳ Aplicando cambios...'; }
 
   try {
-    const resp = await apiPost('/api/ascensos/aplicar-todos-global', { aplicarBot });
+    const resp = await apiPost('/api/ascensos/aplicar-todos-global', {
+      aplicarBot,
+      publicarMensaje,
+      contenidoMensaje
+    });
     const data = await resp.json().catch(() => ({}));
     if (resp.ok) {
       document.getElementById('bannerConfirmacionCierre').classList.add('hidden');
       if (data.reporte) mostrarModalReporteAscensos(data.reporte, false);
-      Notif.exito(data.message || "Cierre aplicado.");
+      await cargarPreviewCambiosBot();
+      Notif.exito(data.message || "Cambios aplicados con éxito.");
     } else {
-      Notif.error(data.error || "Error al aplicar cierre.");
+      Notif.error(data.error || "Error al aplicar cambios.");
     }
   } finally {
     if (btn) { btn.disabled = false; btn.innerText = txtOrig; }
@@ -1197,41 +1300,6 @@ async function verUltimoReporteGuardado() {
   const resp = await apiFetch('/api/ascensos/ultimo-reporte');
   if (resp && resp.reporte) mostrarModalReporteAscensos(resp.reporte, false);
   else Notif.error("Aún no hay reporte guardado.");
-}
-
-async function cargarWebhookConfig() {
-  const data = await apiFetch('/api/config/webhook');
-  if (data) {
-    const elOf = document.getElementById('inputWebhookDiscordOficial');
-    const elTe = document.getElementById('inputWebhookDiscordTest');
-    if (elOf && data.webhook_url !== undefined) elOf.value = data.webhook_url;
-    if (elTe && data.webhook_test_url !== undefined) elTe.value = data.webhook_test_url;
-  }
-}
-
-function toggleVerWebhook() {
-  ['inputWebhookDiscordOficial', 'inputWebhookDiscordTest'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.type = el.type === 'password' ? 'text' : 'password';
-  });
-}
-
-async function guardarWebhookDiscord() {
-  const webhook_url = (document.getElementById('inputWebhookDiscordOficial')?.value || '').trim();
-  const webhook_test_url = (document.getElementById('inputWebhookDiscordTest')?.value || '').trim();
-  const resp = await apiPost('/api/config/webhook', { webhook_url, webhook_test_url });
-  const data = await resp.json().catch(() => ({}));
-  if (resp.ok) Notif.exito(data.message);
-  else Notif.error(data.error || "Error al guardar webhooks.");
-}
-
-async function enviarReportePorWebhook(tipoDestino = 'oficial') {
-  const contenido = (document.getElementById('txtPlantillaDiscord')?.value || '').trim();
-  if (!contenido) return Notif.error("La vista previa está vacía.");
-  const resp = await apiPost('/api/discord/enviar-reporte', { contenido, tipo: tipoDestino });
-  const data = await resp.json().catch(() => ({}));
-  if (resp.ok) Notif.exito(data.message);
-  else Notif.error(data.error || "Error al enviar a Discord.");
 }
 
 // =========================================================================
@@ -1761,12 +1829,10 @@ async function guardarAdminUsuario(id) {
       usuarioActual.rango = rango;
       usuarioActual.rol = rol;
       usuarioActual.permisos_custom = permisos_custom;
-      if (data.discord_nick) usuarioActual.discord_nick = data.discord_nick;
       actualizarUIUsuario();
     }
-    const botMsg = data.botSyncMessage ? ` · Bot Discord: ${data.botSyncMessage}` : '';
-    Notif.exito(`Perfil guardado${botMsg}`);
-  } else Notif.error(data.error || "No se pudo guardar el perfil.");
+    Notif.exito("Permisos y perfil web actualizados.");
+  } else Notif.error(data.error || "No se pudo guardar.");
 }
 
 async function eliminarAdminUsuario(id) {
@@ -1783,14 +1849,14 @@ async function crearNuevoRangoPersonalizado() {
   TODOS_LOS_RANGOS.push({ id: nombre, label: `『${emoji}』${nombre}`, escala: "personalizada" });
   JERARQUIA_MENOR_A_MAYOR[nombre] = peso;
   if (!RANGOS_EMS.includes(nombre)) RANGOS_EMS.push(nombre);
-  await apiPut(`/api/bot/reglas/${encodeURIComponent(nombre)}`, { prefijo: `[${nombre.slice(0, 4).toUpperCase()}]`, role_id: '', roles_extra_ids: '', orden: peso });
+  await apiPut(`/api/bot/reglas/${encodeURIComponent(nombre)}`, { area: 'clinica', prefijo: `[${nombre.slice(0, 4).toUpperCase()}]`, role_id: '', roles_extra_ids: '', orden: peso });
   document.getElementById('nuevoRangoNombre').value = '';
   document.getElementById('nuevoRangoEmoji').value = '';
   document.getElementById('nuevoRangoPeso').value = '';
   await cargarConfigBot();
   cargarTablas();
   cargarGestionAdmin();
-  Notif.exito(`Rango ${nombre} agregado y disponible en Bot Apodos y Roles.`);
+  Notif.exito(`Rango ${nombre} agregado.`);
 }
 
 socket.on('db_update', (payload) => {

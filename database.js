@@ -208,6 +208,7 @@ const db = createClient({
       )
     `);
 
+    // CONFIGURACIÓN DEL BOT (CANALES POR ID + SEPARADORES + ROLES BASE — SIN WEBHOOKS)
     await db.execute(`
       CREATE TABLE IF NOT EXISTS configuracion_sistema (
         clave TEXT PRIMARY KEY,
@@ -215,17 +216,28 @@ const db = createClient({
       )
     `);
 
-    await db.execute({
-      sql: "INSERT OR IGNORE INTO configuracion_sistema (clave, valor) VALUES ('discord_webhook', ?)",
-      args: [process.env.DISCORD_WEBHOOK_URL || '']
-    });
+    const defaultsConfig = [
+      ['bot_canal_pruebas', ''],
+      ['bot_canal_oficial', ''],
+      ['bot_sep_basica', ''],
+      ['bot_sep_enfermeria', ''],
+      ['bot_sep_clinica', ''],
+      ['bot_sep_coordinacion', ''],
+      ['bot_sep_jefatura', ''],
+      ['bot_rol_admin_interna', ''],
+      ['bot_rol_escala_cirugia', '1489804255672926272'],
+      ['bot_rol_escala_medicina', '1485395813965238362'],
+      ['bot_rol_miembro_ems', '1485606548364464309'],
+      ['bot_canal_direccion', '1495794084009349394']
+    ];
+    for (const [clave, valor] of defaultsConfig) {
+      await db.execute({
+        sql: "INSERT OR IGNORE INTO configuracion_sistema (clave, valor) VALUES (?, ?)",
+        args: [clave, valor]
+      });
+    }
 
-    await db.execute({
-      sql: "INSERT OR IGNORE INTO configuracion_sistema (clave, valor) VALUES ('discord_webhook_test', ?)",
-      args: [process.env.DISCORD_WEBHOOK_TEST_URL || '']
-    });
-
-    // CATÁLOGO DE IDS DE ROLES DE DISCORD (Editable desde la web)
+    // CATÁLOGO DE IDS DE ROLES DE DISCORD
     await db.execute(`
       CREATE TABLE IF NOT EXISTS discord_roles_catalogo (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -249,9 +261,9 @@ const db = createClient({
       ['『🩺』・ Especialista', '1485395842599882904', '#38bdf8', 'rango'],
       ['『🥼』・ Escala Cirugía', '1489804255672926272', '#a78bfa', 'escala'],
       ['『🩺』・ Escala Medicina', '1485395813965238362', '#60a5fa', 'escala'],
-      ['『📋』・ Supervisor', '1485396737890713710', '#e879f9', 'mando'],
-      ['『👑』・ Coordinador', '1497740296463847555', '#ec4899', 'mando'],
-      ['『🩺』・ Jefatura / Dirección', '1485395756264329286', '#f43f5e', 'mando'],
+      ['『🚦』・ Supervisor/a', '1485396737890713710', '#e879f9', 'mando'],
+      ['『🦴』・ Coordinador/a', '1497740296463847555', '#ec4899', 'mando'],
+      ['『🩺』・ Jefatura General', '1485395756264329286', '#f43f5e', 'mando'],
       ['『🚑』・ Miembro de EMS', '1485606548364464309', '#ef4444', 'extra']
     ];
 
@@ -262,7 +274,7 @@ const db = createClient({
       });
     }
 
-    // REGLAS DE PREFIJOS DE APODO Y ROLES POR ASCENSO (Editable desde la web)
+    // REGLAS DE PREFIJOS DE APODO Y ROLES POR ASCENSO
     await db.execute(`
       CREATE TABLE IF NOT EXISTS config_ascensos_bot (
         rango TEXT PRIMARY KEY,
@@ -270,29 +282,29 @@ const db = createClient({
         role_id TEXT DEFAULT '',
         roles_extra_ids TEXT DEFAULT '',
         orden INTEGER DEFAULT 10,
-        area TEXT DEFAULT 'operativa'
+        area TEXT DEFAULT 'basica'
       )
     `);
 
     const reglasSeed = [
-      ['Celador/a', '[Celador]', '', '', 1, 'operativa'],
-      ['Auxiliar de Enfermería', '[AUX]', '1485396855419441333', '', 2, 'operativa'],
-      ['Enfermero', '[ENF]', '1485396487021134107', '', 3, 'operativa'],
-      ['Enfermero/a General', '[ENF.G]', '1485396822363996381', '', 4, 'operativa'],
-      ['Enfermero/a Especialista', '[ENF.E]', '1485396789086392494', '', 5, 'operativa'],
-      ['Estudiante', '[EST]', '1485396051861962812', '', 6, 'medica'],
-      ['Interno/a', '[INT]', '1485396205126156428', '', 7, 'medica'],
-      ['Residente', '[RES]', '1485396134674301039', '', 8, 'medica'],
-      ['Subespecialista', '[S.ESP]', '1485395892700971068', '', 9, 'medica'],
-      ['Especialista', '[ESP]', '1485395842599882904', '', 10, 'medica'],
-      ['Supervisor', '[SUP]', '1485396737890713710', '', 11, 'mando'],
-      ['Coordinador', '[COORD]', '1497740296463847555', '', 12, 'mando'],
-      ['Jefe de Formaciones', '[JFA]', '1485395756264329286', '', 13, 'mando'],
-      ['Director de Enfermería', '[JFA]', '1485395756264329286', '', 14, 'mando'],
-      ['Jefe de Medicina', '[JFA]', '1485395756264329286', '', 15, 'mando'],
-      ['Jefe de Cirugía', '[JFA]', '1485395756264329286', '', 16, 'mando'],
-      ['Jefa de Cirugía', '[JFA]', '1485395756264329286', '', 17, 'mando'],
-      ['Subdirectora', '[JFA]', '1485395756264329286', '', 18, 'mando']
+      ['Celador/a', '[Celador]', '', '', 1, 'basica'],
+      ['Auxiliar de Enfermería', '[AUX]', '1485396855419441333', '', 2, 'basica'],
+      ['Enfermero', '[ENF]', '1485396487021134107', '', 3, 'enfermeria'],
+      ['Enfermero/a General', '[ENF.G]', '1485396822363996381', '', 4, 'enfermeria'],
+      ['Enfermero/a Especialista', '[ENF.E]', '1485396789086392494', '', 5, 'enfermeria'],
+      ['Estudiante', '[EST]', '1485396051861962812', '', 6, 'clinica'],
+      ['Interno/a', '[INT]', '1485396205126156428', '', 7, 'clinica'],
+      ['Residente', '[RES]', '1485396134674301039', '', 8, 'clinica'],
+      ['Subespecialista', '[S.ESP]', '1485395892700971068', '', 9, 'clinica'],
+      ['Especialista', '[ESP]', '1485395842599882904', '', 10, 'clinica'],
+      ['Supervisor', '[SUP]', '1485396737890713710', '', 11, 'supervisor'],
+      ['Coordinador', '[COORD]', '1497740296463847555', '', 12, 'coordinador'],
+      ['Jefe de Formaciones', '[JFA]', '1485395756264329286', '', 13, 'jefatura'],
+      ['Director de Enfermería', '[JFA]', '1485395756264329286', '', 14, 'jefatura'],
+      ['Jefe de Medicina', '[JFA]', '1485395756264329286', '', 15, 'jefatura'],
+      ['Jefe de Cirugía', '[JFA]', '1485395756264329286', '', 16, 'jefatura'],
+      ['Jefa de Cirugía', '[JFA]', '1485395756264329286', '', 17, 'jefatura'],
+      ['Subdirectora', '[JFA]', '1485395756264329286', '', 18, 'jefatura']
     ];
 
     for (const [rango, prefijo, role_id, roles_extra_ids, orden, area] of reglasSeed) {
@@ -300,9 +312,13 @@ const db = createClient({
         sql: "INSERT OR IGNORE INTO config_ascensos_bot (rango, prefijo, role_id, roles_extra_ids, orden, area) VALUES (?, ?, ?, ?, ?, ?)",
         args: [rango, prefijo, role_id, roles_extra_ids, orden, area]
       });
+      await db.execute({
+        sql: "UPDATE config_ascensos_bot SET area = ? WHERE rango = ? AND area IN ('operativa', 'medica', 'mando')",
+        args: [area, rango]
+      });
     }
 
-    console.log("[DB] Base de datos EMS verificada con catálogo de roles y reglas del bot.");
+    console.log("[DB] Base de datos EMS lista (Bot por ID de canal + Separadores + Jerarquía).");
   } catch (err) {
     console.error("[DB ERROR]:", err.message);
   }

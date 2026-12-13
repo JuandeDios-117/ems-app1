@@ -27,9 +27,6 @@ const OWNER_DISCORD_IDS = new Set(
     .filter(Boolean)
 );
 
-const ROLE_ESCALA_CIRUGIA = '1489804255672926272';
-const ROLE_ESCALA_MEDICINA = '1485395813965238362';
-
 const JERARQUIA_SERVER = {
   "Celador/a": 1, "Auxiliar de Enfermería": 2, "Enfermero": 3, "Enfermero/a General": 4,
   "Enfermero/a Especialista": 5, "Estudiante": 6, "Interno/a": 7, "Residente": 8,
@@ -59,7 +56,7 @@ app.get('/', (req, res) => {
 app.get('/ping', (req, res) => res.status(200).send('OK'));
 
 // =========================================================================
-// BOT DE DISCORD: LECTURA, CAMBIO DE APODO [PREFIJO] Y GESTIÓN DE ROLES
+// BOT DE DISCORD: MENSAJES POR ID DE CANAL, APODOS Y ROLES POR ESCALA
 // =========================================================================
 
 function botListo() {
@@ -90,18 +87,38 @@ async function obtenerMiembroServidorDiscord(discordId) {
   }
 }
 
+async function cargarConfigSistema() {
+  const res = await db.execute("SELECT clave, valor FROM configuracion_sistema");
+  const obj = {};
+  for (const r of (res.rows || [])) obj[r.clave] = r.valor || '';
+  return obj;
+}
+
 async function cargarMapaReglasBot() {
-  const res = await db.execute("SELECT * FROM config_ascensos_bot ORDER BY orden ASC");
-  const rows = res.rows || [];
+  const [regRes, sistema] = await Promise.all([
+    db.execute("SELECT * FROM config_ascensos_bot ORDER BY orden ASC, rango ASC"),
+    cargarConfigSistema()
+  ]);
+
+  const rows = regRes.rows || [];
   const mapa = new Map();
-  const todosRolesRango = new Set();
+  const porArea = {
+    basica: new Set(),
+    enfermeria: new Set(),
+    clinica: new Set(),
+    supervisor: new Set(),
+    coordinador: new Set(),
+    jefatura: new Set()
+  };
+
   for (const r of rows) {
     mapa.set(String(r.rango || '').toLowerCase().trim(), r);
-    if (r.role_id && String(r.role_id).replace(/\D/g, '')) {
-      todosRolesRango.add(String(r.role_id).replace(/\D/g, ''));
-    }
+    const rid = String(r.role_id || '').replace(/\D/g, '');
+    const area = String(r.area || 'basica').toLowerCase().trim();
+    if (rid && porArea[area]) porArea[area].add(rid);
   }
-  return { rows, mapa, todosRolesRango };
+
+  return { rows, mapa, porArea, sistema };
 }
 
 function aplicarPrefijoApodo(nombreActual, nuevoPrefijo) {
@@ -112,20 +129,70 @@ function aplicarPrefijoApodo(nombreActual, nuevoPrefijo) {
   return `${pref} ${base}`.trim().slice(0, 32);
 }
 
+function dividirMensajeDiscord(texto, maxLen = 1950) {
+  if (texto.length <= maxLen) return [texto];
+  const lineas = texto.split('\n');
+  const partes = [];
+  let actual = '';
+  for (const linea of lineas) {
+    if ((actual + '\n' + linea).length > maxLen) {
+      partes.push(actual);
+      actual = linea;
+    } else {
+      actual = actual ? actual + '\n' + linea : linea;
+    }
+  }
+  if (actual) partes.push(actual);
+  return partes;
+}
+
+async function enviarMensajeBotACanal(channelId, contenido) {
+  const cleanChannel = String(channelId || '').replace(/\D/g, '');
+  if (!DISCORD_BOT_TOKEN) return { ok: false, error: 'Falta DISCORD_BOT_TOKEN en Render.' };
+  if (!cleanChannel) return { ok: false, error: 'No hay ID de canal configurado.' };
+
+  const fragmentos = dividirMensajeDiscord(String(contenido || '').trim(), 1950);
+  for (const frag of fragmentos) {
+    const res = await botFetch(`/channels/${cleanChannel}/messages`, 'POST', { content: frag });
+    if (!res.ok) {
+      const detalle = res.data?.message ? ` (${res.data.message})` : '';
+      return { ok: false, error: `Discord rechazó el envío al canal ${cleanChannel} [${res.status}]${detalle}` };
+    }
+  }
+  return { ok: true };
+}
+
+// CALCULA ROLES CON SEPARADORES Y CONSERVA ÁREA CLÍNICA EN SUPERVISOR / COORD / JEFATURA
 async function calcularCambioBotParaPersona({ discord_id, nombre, rango_anterior, rango_nuevo, jefatura_nueva, salto = 1 }, reglasData) {
   const cleanId = String(discord_id || '').replace(/\D/g, '');
   const tieneIdValido = cleanId.length >= 15;
+  const sys = reglasData.sistema || {};
+  const pa = reglasData.porArea;
+
+  const sepBasica = String(sys.bot_sep_basica || '').replace(/\D/g, '');
+  const sepEnfermeria = String(sys.bot_sep_enfermeria || '').replace(/\D/g, '');
+  const sepClinica = String(sys.bot_sep_clinica || '').replace(/\D/g, '');
+  const sepCoord = String(sys.bot_sep_coordinacion || '').replace(/\D/g, '');
+  const sepJefatura = String(sys.bot_sep_jefatura || '').replace(/\D/g, '');
+  const rolAdminInterna = String(sys.bot_rol_admin_interna || '').replace(/\D/g, '');
+  const rolCirugia = String(sys.bot_rol_escala_cirugia || '1489804255672926272').replace(/\D/g, '');
+  const rolMedicina = String(sys.bot_rol_escala_medicina || '1485395813965238362').replace(/\D/g, '');
+  const rolMiembroEms = String(sys.bot_rol_miembro_ems || '1485606548364464309').replace(/\D/g, '');
+
   const reglaNueva = reglasData.mapa.get(String(rango_nuevo || '').toLowerCase().trim()) || null;
   const reglaAnterior = reglasData.mapa.get(String(rango_anterior || '').toLowerCase().trim()) || null;
+  const areaDestino = (reglaNueva?.area || 'basica').toLowerCase().trim();
+  const rolPrincipalNuevo = String(reglaNueva?.role_id || '').replace(/\D/g, '');
+  const extrasNuevos = String(reglaNueva?.roles_extra_ids || '').split(',').map(s => s.replace(/\D/g, '')).filter(Boolean);
 
   let apodoActual = nombre || 'Sin Nombre';
-  let rolesActualesMiembro = null;
+  let rolesMiembroActual = null;
 
   if (tieneIdValido && botListo()) {
     const member = await obtenerMiembroServidorDiscord(cleanId);
     if (member) {
       apodoActual = member.nick || member.user?.global_name || member.user?.username || apodoActual;
-      rolesActualesMiembro = Array.isArray(member.roles) ? member.roles : [];
+      rolesMiembroActual = Array.isArray(member.roles) ? member.roles : [];
     }
   }
 
@@ -133,31 +200,117 @@ async function calcularCambioBotParaPersona({ discord_id, nombre, rango_anterior
     ? aplicarPrefijoApodo(apodoActual, reglaNueva.prefijo)
     : apodoActual;
 
-  const rolesAgregarSet = new Set();
-  if (reglaNueva?.role_id) rolesAgregarSet.add(String(reglaNueva.role_id).replace(/\D/g, ''));
-  if (reglaNueva?.roles_extra_ids) {
-    String(reglaNueva.roles_extra_ids).split(',').map(s => s.replace(/\D/g, '')).filter(Boolean).forEach(id => rolesAgregarSet.add(id));
-  }
-  if (jefatura_nueva === 'cirugia') rolesAgregarSet.add(ROLE_ESCALA_CIRUGIA);
-  if (jefatura_nueva === 'medicina') rolesAgregarSet.add(ROLE_ESCALA_MEDICINA);
+  const agregar = new Set();
+  const candidatosQuitar = new Set();
+  const addId = (id) => { if (id) agregar.add(id); };
+  const delId = (id) => { if (id) candidatosQuitar.add(id); };
+  const delSet = (setIds) => { setIds.forEach(id => candidatosQuitar.add(id)); };
 
-  const rolesQuitarSet = new Set();
-  if (reglaAnterior?.role_id) {
-    const oldId = String(reglaAnterior.role_id).replace(/\D/g, '');
-    if (oldId && !rolesAgregarSet.has(oldId)) rolesQuitarSet.add(oldId);
+  if (areaDestino === 'basica') {
+    addId(sepBasica);
+    addId(rolPrincipalNuevo);
+    extrasNuevos.forEach(addId);
+    addId(rolMiembroEms);
+
+    delId(sepEnfermeria); delId(sepClinica); delId(sepCoord); delId(sepJefatura);
+    delId(rolAdminInterna); delId(rolCirugia); delId(rolMedicina);
+    delSet(pa.basica); delSet(pa.enfermeria); delSet(pa.clinica);
+    delSet(pa.supervisor); delSet(pa.coordinador); delSet(pa.jefatura);
+  } else if (areaDestino === 'enfermeria') {
+    addId(sepEnfermeria);
+    addId(rolPrincipalNuevo);
+    extrasNuevos.forEach(addId);
+    addId(rolMiembroEms);
+
+    delId(sepBasica); delId(sepClinica); delId(sepCoord); delId(sepJefatura);
+    delId(rolAdminInterna); delId(rolCirugia); delId(rolMedicina);
+    delSet(pa.basica); delSet(pa.enfermeria); delSet(pa.clinica);
+    delSet(pa.supervisor); delSet(pa.coordinador); delSet(pa.jefatura);
+  } else if (areaDestino === 'clinica') {
+    addId(sepClinica);
+    if (jefatura_nueva === 'cirugia') addId(rolCirugia);
+    if (jefatura_nueva === 'medicina') addId(rolMedicina);
+    addId(rolPrincipalNuevo);
+    extrasNuevos.forEach(addId);
+    addId(rolMiembroEms);
+
+    delId(sepBasica); delId(sepEnfermeria);
+    delSet(pa.basica); delSet(pa.enfermeria); delSet(pa.clinica);
+  } else if (areaDestino === 'supervisor') {
+    addId(sepCoord);
+    addId(rolPrincipalNuevo);
+    extrasNuevos.forEach(addId);
+    addId(rolMiembroEms);
+
+    delId(sepBasica); delId(sepEnfermeria); delId(sepJefatura); delId(rolAdminInterna);
+    delSet(pa.basica); delSet(pa.enfermeria); delSet(pa.coordinador); delSet(pa.jefatura);
+  } else if (areaDestino === 'coordinador') {
+    addId(sepCoord);
+    addId(rolPrincipalNuevo);
+    addId(rolAdminInterna);
+    extrasNuevos.forEach(addId);
+    addId(rolMiembroEms);
+
+    delId(sepBasica); delId(sepEnfermeria); delId(sepJefatura);
+    delSet(pa.basica); delSet(pa.enfermeria); delSet(pa.supervisor); delSet(pa.jefatura);
+  } else if (areaDestino === 'jefatura') {
+    addId(sepJefatura);
+    addId(rolPrincipalNuevo);
+    addId(sepCoord);
+    addId(rolAdminInterna);
+    extrasNuevos.forEach(addId);
+    addId(rolMiembroEms);
+
+    delId(sepBasica); delId(sepEnfermeria);
+    delSet(pa.basica); delSet(pa.enfermeria); delSet(pa.supervisor); delSet(pa.coordinador); delSet(pa.jefatura);
+  } else {
+    addId(rolPrincipalNuevo);
+    extrasNuevos.forEach(addId);
+    addId(rolMiembroEms);
   }
-  if (rolesActualesMiembro) {
-    for (const rId of rolesActualesMiembro) {
-      if (reglasData.todosRolesRango.has(rId) && !rolesAgregarSet.has(rId)) {
-        rolesQuitarSet.add(rId);
+
+  for (const id of agregar) candidatosQuitar.delete(id);
+
+  let rolesQuitarFinal = [];
+  const rolesPerfilFinal = [];
+  const pushUnique = (id) => { if (id && !rolesPerfilFinal.includes(id)) rolesPerfilFinal.push(id); };
+
+  if (rolesMiembroActual) {
+    rolesQuitarFinal = Array.from(candidatosQuitar).filter(id => rolesMiembroActual.includes(id));
+
+    for (const id of agregar) pushUnique(id);
+    if (['supervisor', 'coordinador', 'jefatura'].includes(areaDestino)) {
+      if (sepClinica && rolesMiembroActual.includes(sepClinica)) pushUnique(sepClinica);
+      if (rolCirugia && rolesMiembroActual.includes(rolCirugia)) pushUnique(rolCirugia);
+      if (rolMedicina && rolesMiembroActual.includes(rolMedicina)) pushUnique(rolMedicina);
+      for (const rId of rolesMiembroActual) {
+        if (pa.clinica.has(rId)) pushUnique(rId);
       }
     }
+  } else {
+    const oldRoleId = String(reglaAnterior?.role_id || '').replace(/\D/g, '');
+    if (oldRoleId && candidatosQuitar.has(oldRoleId)) rolesQuitarFinal.push(oldRoleId);
+    const areaAnt = (reglaAnterior?.area || '').toLowerCase();
+    if (areaAnt === 'basica' && sepBasica && candidatosQuitar.has(sepBasica)) rolesQuitarFinal.push(sepBasica);
+    if (areaAnt === 'enfermeria' && sepEnfermeria && candidatosQuitar.has(sepEnfermeria)) rolesQuitarFinal.push(sepEnfermeria);
+    if (areaAnt === 'supervisor' && rolAdminInterna && candidatosQuitar.has(rolAdminInterna)) rolesQuitarFinal.push(rolAdminInterna);
+
+    for (const id of agregar) pushUnique(id);
+    if (['supervisor', 'coordinador', 'jefatura'].includes(areaDestino)) {
+      if (sepClinica) pushUnique(sepClinica);
+      if (oldRoleId && pa.clinica.has(oldRoleId)) pushUnique(oldRoleId);
+    }
   }
-  if (jefatura_nueva === 'cirugia' && !rolesAgregarSet.has(ROLE_ESCALA_MEDICINA)) {
-    if (!rolesActualesMiembro || rolesActualesMiembro.includes(ROLE_ESCALA_MEDICINA)) rolesQuitarSet.add(ROLE_ESCALA_MEDICINA);
-  } else if (jefatura_nueva === 'medicina' && !rolesAgregarSet.has(ROLE_ESCALA_CIRUGIA)) {
-    if (!rolesActualesMiembro || rolesActualesMiembro.includes(ROLE_ESCALA_CIRUGIA)) rolesQuitarSet.add(ROLE_ESCALA_CIRUGIA);
+
+  if (rolMiembroEms && rolesPerfilFinal.includes(rolMiembroEms)) {
+    const idx = rolesPerfilFinal.indexOf(rolMiembroEms);
+    rolesPerfilFinal.splice(idx, 1);
+    rolesPerfilFinal.push(rolMiembroEms);
   }
+
+  const rolesAgregarReales = rolesMiembroActual
+    ? Array.from(agregar).filter(id => !rolesMiembroActual.includes(id))
+    : Array.from(agregar);
 
   return {
     discord_id: cleanId || 'N/A',
@@ -168,14 +321,15 @@ async function calcularCambioBotParaPersona({ discord_id, nombre, rango_anterior
     salto,
     apodo_actual: apodoActual,
     apodo_nuevo: apodoNuevo,
-    roles_agregar: Array.from(rolesAgregarSet).filter(Boolean),
-    roles_quitar: Array.from(rolesQuitarSet).filter(Boolean)
+    roles_agregar: rolesAgregarReales,
+    roles_quitar: rolesQuitarFinal,
+    roles_perfil_final: rolesPerfilFinal
   };
 }
 
 async function ejecutarCambioBotIndividual(cambio) {
   if (!cambio.tiene_discord_valido) return { ok: false, motivo: 'Sin Discord ID válido' };
-  if (!botListo()) return { ok: false, motivo: 'Bot no configurado en Render' };
+  if (!botListo()) return { ok: false, motivo: 'Falta DISCORD_BOT_TOKEN o DISCORD_GUILD_ID' };
 
   const errores = [];
 
@@ -186,12 +340,12 @@ async function ejecutarCambioBotIndividual(cambio) {
 
   for (const rId of (cambio.roles_quitar || [])) {
     const rDel = await botFetch(`/guilds/${DISCORD_GUILD_ID}/members/${cambio.discord_id}/roles/${rId}`, 'DELETE');
-    if (!rDel.ok && rDel.status !== 404) errores.push(`quitarRol(${rDel.status})`);
+    if (!rDel.ok && rDel.status !== 404) errores.push(`quitar(${rDel.status})`);
   }
 
   for (const rId of (cambio.roles_agregar || [])) {
     const rAdd = await botFetch(`/guilds/${DISCORD_GUILD_ID}/members/${cambio.discord_id}/roles/${rId}`, 'PUT');
-    if (!rAdd.ok) errores.push(`ponerRol(${rAdd.status})`);
+    if (!rAdd.ok) errores.push(`poner(${rAdd.status})`);
   }
 
   if (cambio.apodo_nuevo) {
@@ -204,20 +358,10 @@ async function ejecutarCambioBotIndividual(cambio) {
   return errores.length ? { ok: false, motivo: errores.join(', ') } : { ok: true, motivo: 'OK' };
 }
 
-async function sincronizarPerfilConBotDiscord(discordId, nombreBase, nuevoRango) {
-  const reglasData = await cargarMapaReglasBot();
-  const cambio = await calcularCambioBotParaPersona({
-    discord_id: discordId,
-    nombre: nombreBase,
-    rango_anterior: '',
-    rango_nuevo: nuevoRango,
-    jefatura_nueva: ''
-  }, reglasData);
-  const res = await ejecutarCambioBotIndividual(cambio);
-  return { ok: res.ok, mensaje: res.ok ? `apodo → ${cambio.apodo_nuevo} · roles OK` : res.motivo, apodoNuevo: cambio.apodo_nuevo };
-}
+// =========================================================================
+// SOCKET.IO Y UTILIDADES
+// =========================================================================
 
-// SOCKET.IO
 const onlineSockets = new Map();
 io.on('connection', (socket) => {
   socket.on('user_connected', (userData) => {
@@ -259,23 +403,6 @@ function parsearHorasServer(str) {
   return Math.max(0, h + m);
 }
 
-function dividirMensajeDiscord(texto, maxLen = 1950) {
-  if (texto.length <= maxLen) return [texto];
-  const lineas = texto.split('\n');
-  const partes = [];
-  let actual = '';
-  for (const linea of lineas) {
-    if ((actual + '\n' + linea).length > maxLen) {
-      partes.push(actual);
-      actual = linea;
-    } else {
-      actual = actual ? actual + '\n' + linea : linea;
-    }
-  }
-  if (actual) partes.push(actual);
-  return partes;
-}
-
 function obtenerPermisosAutoPorCargo(rango) {
   const r = (rango || '').toLowerCase();
   if (r.includes('cirug')) return 'cirugia,censo';
@@ -292,7 +419,7 @@ async function sincronizarRangoYPermisosUsuario(nombre, discordId, nuevoRango) {
   const permisosAuto = obtenerPermisosAutoPorCargo(nuevoRango);
   const nuevoRol = (nuevoRango === 'Subdirectora' || nuevoRango === 'Director (Admin)') ? 'admin' : null;
   const userCheck = await db.execute({
-    sql: "SELECT id, discord_id, discord_nick, nombre, permisos_custom, rol FROM usuarios WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(?)) OR (discord_id != 'N/A' AND discord_id != '' AND discord_id = ?)",
+    sql: "SELECT id, permisos_custom, rol FROM usuarios WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(?)) OR (discord_id != 'N/A' AND discord_id != '' AND discord_id = ?)",
     args: [(nombre || '').trim(), (discordId || '').trim()]
   });
 
@@ -460,16 +587,42 @@ app.get('/api/auth/discord/me', async (req, res) => {
 });
 
 // =========================================================================
-// API DEL BOT: CATÁLOGO DE IDS DE ROLES, REGLAS DE PREFIJOS Y PREVIEW
+// API DEL BOT: SEPARADORES, CANALES, CATÁLOGO, REGLAS Y MENSAJES
 // =========================================================================
 
 app.get('/api/bot/config', async (req, res) => {
   try {
-    const [catRes, regRes] = await Promise.all([
+    const [catRes, regRes, sistema] = await Promise.all([
       db.execute("SELECT * FROM discord_roles_catalogo ORDER BY id ASC"),
-      db.execute("SELECT * FROM config_ascensos_bot ORDER BY orden ASC, rango ASC")
+      db.execute("SELECT * FROM config_ascensos_bot ORDER BY orden ASC, rango ASC"),
+      cargarConfigSistema()
     ]);
-    res.json({ catalogo: catRes.rows || [], reglas: regRes.rows || [] });
+    res.json({ catalogo: catRes.rows || [], reglas: regRes.rows || [], sistema });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/bot/sistema', async (req, res) => {
+  const permitidas = [
+    'bot_canal_pruebas', 'bot_canal_oficial', 'bot_canal_direccion',
+    'bot_sep_basica', 'bot_sep_enfermeria', 'bot_sep_clinica',
+    'bot_sep_coordinacion', 'bot_sep_jefatura',
+    'bot_rol_admin_interna', 'bot_rol_escala_cirugia',
+    'bot_rol_escala_medicina', 'bot_rol_miembro_ems'
+  ];
+  try {
+    for (const k of permitidas) {
+      if (req.body[k] !== undefined) {
+        const val = String(req.body[k] || '').replace(/\D/g, '');
+        await db.execute({
+          sql: "INSERT OR REPLACE INTO configuracion_sistema (clave, valor) VALUES (?, ?)",
+          args: [k, val]
+        });
+      }
+    }
+    notificar('bot_config_actualizada');
+    res.json({ message: "Configuración del bot guardada correctamente." });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -488,7 +641,7 @@ app.post('/api/bot/catalogo', async (req, res) => {
     });
     notificar('bot_config_actualizada');
     res.json({ message: "Rol agregado al catálogo." });
-  } catch (e) {
+  } catch {
     res.status(400).json({ error: "Ese ID de rol ya existe en el catálogo." });
   }
 });
@@ -501,6 +654,7 @@ app.delete('/api/bot/catalogo/:id', async (req, res) => {
 
 app.put('/api/bot/reglas/:rango', async (req, res) => {
   const rango = decodeURIComponent(req.params.rango || '').trim();
+  const area = String(req.body.area || 'basica').trim();
   const prefijo = String(req.body.prefijo || '').trim();
   const role_id = String(req.body.role_id || '').replace(/\D/g, '');
   const roles_extra_ids = String(req.body.roles_extra_ids || '').split(',').map(s => s.replace(/\D/g, '')).filter(Boolean).join(',');
@@ -509,9 +663,9 @@ app.put('/api/bot/reglas/:rango', async (req, res) => {
   try {
     await db.execute({
       sql: `INSERT INTO config_ascensos_bot (rango, prefijo, role_id, roles_extra_ids, orden, area)
-            VALUES (?, ?, ?, ?, ?, 'personalizado')
-            ON CONFLICT(rango) DO UPDATE SET prefijo = excluded.prefijo, role_id = excluded.role_id, roles_extra_ids = excluded.roles_extra_ids`,
-      args: [rango, prefijo, role_id, roles_extra_ids, orden]
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(rango) DO UPDATE SET prefijo = excluded.prefijo, role_id = excluded.role_id, roles_extra_ids = excluded.roles_extra_ids, area = excluded.area`,
+      args: [rango, prefijo, role_id, roles_extra_ids, orden, area]
     });
     notificar('bot_config_actualizada');
     res.json({ message: "Regla actualizada." });
@@ -520,8 +674,35 @@ app.put('/api/bot/reglas/:rango', async (req, res) => {
   }
 });
 
+app.post('/api/bot/enviar-mensaje', async (req, res) => {
+  const { contenido, tipo } = req.body;
+  if (!contenido || !String(contenido).trim()) return res.status(400).json({ error: "El mensaje está vacío." });
+
+  try {
+    const sys = await cargarConfigSistema();
+    const channelId = tipo === 'pruebas' ? sys.bot_canal_pruebas : sys.bot_canal_oficial;
+    if (!channelId) {
+      return res.status(400).json({
+        error: tipo === 'pruebas'
+          ? "Configura primero el ID del Canal de Pruebas en Panel Cuentas."
+          : "Configura primero el ID del Canal Oficial en Panel Cuentas."
+      });
+    }
+    const envRes = await enviarMensajeBotACanal(channelId, contenido);
+    if (!envRes.ok) return res.status(500).json({ error: envRes.error });
+
+    res.json({
+      message: tipo === 'pruebas'
+        ? "🧪 Mensaje enviado al Canal de Pruebas mediante el Bot."
+        : "🚀 Mensaje publicado en el Canal Oficial mediante el Bot."
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // =========================================================================
-// CIERRE SEMANAL + DETECCIÓN AUTOMÁTICA DE SALTO (X2) + PREVIEW BOT
+// CIERRE SEMANAL + PREVIEW DE CAMBIOS DEL BOT + APLICAR CAMBIOS
 // =========================================================================
 
 async function construirDatosCierreSemanal() {
@@ -647,31 +828,6 @@ app.get('/api/bot/preview-cambios', async (req, res) => {
   }
 });
 
-app.post('/api/bot/aplicar-cambios', async (req, res) => {
-  try {
-    if (!botListo()) return res.status(400).json({ error: "Falta configurar DISCORD_BOT_TOKEN y DISCORD_GUILD_ID en Render." });
-    const [{ cambiosBotPendientes }, reglasData] = await Promise.all([
-      construirDatosCierreSemanal(),
-      cargarMapaReglasBot()
-    ]);
-
-    let okCount = 0;
-    const fallos = [];
-
-    for (const p of cambiosBotPendientes) {
-      const cambio = await calcularCambioBotParaPersona(p, reglasData);
-      const r = await ejecutarCambioBotIndividual(cambio);
-      if (r.ok) okCount++;
-      else fallos.push(`${p.nombre}: ${r.motivo}`);
-    }
-
-    const msgFallos = fallos.length ? ` · Fallos: ${fallos.slice(0, 4).join(' | ')}` : '';
-    res.json({ message: `Bot aplicado en ${okCount}/${cambiosBotPendientes.length} usuarios${msgFallos}.`, okCount, fallos });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
 app.get('/api/ascensos/simular-cierre', async (req, res) => {
   try {
     const { reporte } = await construirDatosCierreSemanal();
@@ -690,15 +846,22 @@ app.get('/api/ascensos/ultimo-reporte', async (req, res) => {
 app.post('/api/ascensos/aplicar-todos-global', async (req, res) => {
   try {
     const aplicarBot = Boolean(req.body?.aplicarBot);
-    const { reporte, operacionesAscensos, listaCoord, cambiosBotPendientes, hoy } = await construirDatosCierreSemanal();
+    const publicarMensaje = Boolean(req.body?.publicarMensaje);
+    const contenidoMensaje = String(req.body?.contenidoMensaje || '').trim();
+
+    const [{ reporte, operacionesAscensos, listaCoord, cambiosBotPendientes, hoy }, reglasData] = await Promise.all([
+      construirDatosCierreSemanal(),
+      cargarMapaReglasBot()
+    ]);
 
     let botOk = 0;
+    const fallosBot = [];
     if (aplicarBot && botListo() && cambiosBotPendientes.length > 0) {
-      const reglasData = await cargarMapaReglasBot();
       for (const p of cambiosBotPendientes) {
         const cambio = await calcularCambioBotParaPersona(p, reglasData);
         const rBot = await ejecutarCambioBotIndividual(cambio);
         if (rBot.ok) botOk++;
+        else fallosBot.push(`${p.nombre}: ${rBot.motivo}`);
       }
     }
 
@@ -757,19 +920,32 @@ app.post('/api/ascensos/aplicar-todos-global', async (req, res) => {
     await db.execute("UPDATE control_tablas_listas SET esta_lista = 0, fecha_hora_mexico = '', marcado_por = '', ems_semana_nombre = '', ems_semana_discord = '', ems_semana_horas = ''");
     await db.execute({ sql: "INSERT OR REPLACE INTO historial_reportes (id, reporte_json, fecha, updated_at) VALUES (1, ?, ?, CURRENT_TIMESTAMP)", args: [JSON.stringify(reporte), hoy] });
 
+    let notaMensaje = '';
+    if (publicarMensaje && contenidoMensaje) {
+      const canalOficial = reglasData.sistema?.bot_canal_oficial || '';
+      if (canalOficial) {
+        const env = await enviarMensajeBotACanal(canalOficial, contenidoMensaje);
+        notaMensaje = env.ok ? ' · Mensaje publicado en el Canal Oficial.' : ` · Aviso mensaje: ${env.error}`;
+      } else {
+        notaMensaje = ' · Sin ID de Canal Oficial configurado (mensaje no publicado).';
+      }
+    }
+
     notificar('ascensos_actualizados');
     notificar('coordinacion_actualizada');
     notificar('formaciones_actualizadas');
     notificar('tablas_listas_actualizadas');
     notificar('despidos_actualizados');
 
-    const extraBot = aplicarBot ? ` · Bot actualizó ${botOk}/${cambiosBotPendientes.length} apodos/roles.` : '';
-    res.json({ message: `Cierre aplicado (${aplicados} evaluados)${extraBot}`, reporte });
+    const extraBot = aplicarBot
+      ? ` · Bot actualizó ${botOk}/${cambiosBotPendientes.length} perfiles${fallosBot.length ? ` (fallos: ${fallosBot.slice(0, 3).join(' | ')})` : ''}.`
+      : '';
+    res.json({ message: `Cambios aplicados (${aplicados} evaluados)${extraBot}${notaMensaje}`, reporte });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // =========================================================================
-// CUENTAS, WEBHOOKS Y CRUD GENERAL
+// CUENTAS Y CRUD GENERAL
 // =========================================================================
 
 app.get('/api/usuarios', async (req, res) => {
@@ -791,19 +967,8 @@ app.put('/api/usuarios/:id', async (req, res) => {
       sql: `UPDATE usuarios SET rango = COALESCE(?, rango), rol = COALESCE(?, rol), permisos_custom = COALESCE(?, permisos_custom), discord_id = COALESCE(?, discord_id), horas_semana = COALESCE(?, horas_semana), fecha_ingreso = COALESCE(?, fecha_ingreso), nombre = COALESCE(?, nombre), discord_nick = COALESCE(?, discord_nick) WHERE id = ?`,
       args: [rangoFinal, rol || null, permisosStr, discordLimpio, horas_semana ?? null, fecha_ingreso || null, apodoFinal, apodoFinal, req.params.id]
     });
-
-    const actualizadoRes = await db.execute({ sql: "SELECT * FROM usuarios WHERE id = ?", args: [req.params.id] });
-    let botSyncMessage = '';
-    let nickSincronizado = apodoFinal;
-    if (actualizadoRes.rows?.length) {
-      const u = actualizadoRes.rows[0];
-      const sync = await sincronizarPerfilConBotDiscord(u.discord_id, u.discord_nick || u.nombre, u.rango);
-      botSyncMessage = sync.mensaje;
-      if (sync.apodoNuevo) nickSincronizado = sync.apodoNuevo;
-    }
-
-    notificar('usuario_modificado', { usuario_id: Number(req.params.id), rango: rangoFinal, rol, permisos_custom: permisosStr, discord_nick: nickSincronizado });
-    res.json({ message: "Perfil guardado", discord_nick: nickSincronizado, botSyncMessage });
+    notificar('usuario_modificado', { usuario_id: Number(req.params.id), rango: rangoFinal, rol, permisos_custom: permisosStr });
+    res.json({ message: "Perfil web guardado." });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -811,50 +976,6 @@ app.delete('/api/usuarios/:id', async (req, res) => {
   await db.execute({ sql: "DELETE FROM usuarios WHERE id = ?", args: [req.params.id] });
   notificar('usuario_eliminado', { usuario_id: Number(req.params.id) });
   res.json({ message: "Usuario eliminado." });
-});
-
-app.get('/api/config/webhook', async (req, res) => {
-  try {
-    const result = await db.execute("SELECT clave, valor FROM configuracion_sistema WHERE clave IN ('discord_webhook', 'discord_webhook_test')");
-    let urlOficial = process.env.DISCORD_WEBHOOK_URL || '';
-    let urlTest = process.env.DISCORD_WEBHOOK_TEST_URL || '';
-    for (const r of (result.rows || [])) {
-      if (r.clave === 'discord_webhook' && r.valor) urlOficial = r.valor;
-      if (r.clave === 'discord_webhook_test' && r.valor) urlTest = r.valor;
-    }
-    res.json({ webhook_url: urlOficial, webhook_test_url: urlTest });
-  } catch { res.json({ webhook_url: '', webhook_test_url: '' }); }
-});
-
-app.post('/api/config/webhook', async (req, res) => {
-  const { webhook_url, webhook_test_url } = req.body;
-  try {
-    if (webhook_url !== undefined) await db.execute({ sql: "INSERT OR REPLACE INTO configuracion_sistema (clave, valor) VALUES ('discord_webhook', ?)", args: [(webhook_url || '').trim()] });
-    if (webhook_test_url !== undefined) await db.execute({ sql: "INSERT OR REPLACE INTO configuracion_sistema (clave, valor) VALUES ('discord_webhook_test', ?)", args: [(webhook_test_url || '').trim()] });
-    res.json({ message: "Webhooks guardados." });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-app.post('/api/discord/enviar-reporte', async (req, res) => {
-  const { contenido, tipo } = req.body;
-  if (!contenido || !contenido.trim()) return res.status(400).json({ error: "Vista previa vacía." });
-  const clave = tipo === 'pruebas' ? 'discord_webhook_test' : 'discord_webhook';
-  try {
-    const r = await db.execute({ sql: "SELECT valor FROM configuracion_sistema WHERE clave = ?", args: [clave] });
-    let webhookUrl = r.rows?.[0]?.valor || (tipo === 'pruebas' ? (process.env.DISCORD_WEBHOOK_TEST_URL || '') : (process.env.DISCORD_WEBHOOK_URL || ''));
-    if (!webhookUrl || !webhookUrl.startsWith('https://discord')) {
-      return res.status(400).json({ error: tipo === 'pruebas' ? "Configura el Webhook de Pruebas." : "Configura el Webhook Oficial." });
-    }
-    for (const frag of dividirMensajeDiscord(contenido.trim(), 1950)) {
-      const resp = await fetch(webhookUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: tipo === 'pruebas' ? "Dirección EMS · Pruebas" : "Dirección EMS", content: frag })
-      });
-      if (!resp.ok) return res.status(500).json({ error: `Error Discord (${resp.status})` });
-    }
-    res.json({ message: tipo === 'pruebas' ? "🧪 Enviado al canal de pruebas." : "🚀 Publicado en canal oficial." });
-  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.get('/api/ascensos', async (req, res) => {
@@ -989,6 +1110,15 @@ app.post('/api/formaciones/limbo', async (req, res) => {
   notificar('limbo_actualizado');
   res.json({ message: "Guardado en limbo." });
 });
+app.put('/api/formaciones/limbo/:id', async (req, res) => {
+  const { discord_id, nombre, fecha_ingreso, notas } = req.body;
+  await db.execute({
+    sql: "UPDATE aspirantes_limbo SET discord_id = COALESCE(?, discord_id), nombre = COALESCE(?, nombre), fecha_ingreso = COALESCE(?, fecha_ingreso), notas = COALESCE(?, notas) WHERE id = ?",
+    args: [discord_id !== undefined ? (String(discord_id).replace(/[^0-9]/g, '') || 'N/A') : null, nombre ? nombre.trim() : null, fecha_ingreso || null, notas ?? null, req.params.id]
+  });
+  notificar('limbo_actualizado');
+  res.json({ message: "Actualizado." });
+});
 app.post('/api/formaciones/limbo/:id/aprobar', async (req, res) => {
   const asp = (await db.execute({ sql: "SELECT * FROM aspirantes_limbo WHERE id = ?", args: [req.params.id] })).rows?.[0];
   if (!asp) return res.status(404).json({ error: "No encontrado" });
@@ -1061,6 +1191,15 @@ app.post('/api/despidos', async (req, res) => {
   await db.execute({ sql: "INSERT INTO historial_despidos (discord_id, nombre, rango_anterior, jefatura, fecha_despido, motivo, registrado_por) VALUES (?, ?, ?, ?, ?, ?, ?)", args: [discord_id || 'N/A', nombre, rango_anterior || 'Personal EMS', jefatura || 'General', fecha_despido || new Date().toISOString().split('T')[0], motivo || 'Baja', registrado_por || 'Dirección'] });
   notificar('despidos_actualizados');
   res.json({ message: "Archivado." });
+});
+app.put('/api/despidos/:id', async (req, res) => {
+  const { discord_id, nombre, rango_anterior, jefatura, fecha_despido, motivo } = req.body;
+  await db.execute({
+    sql: "UPDATE historial_despidos SET discord_id = COALESCE(?, discord_id), nombre = COALESCE(?, nombre), rango_anterior = COALESCE(?, rango_anterior), jefatura = COALESCE(?, jefatura), fecha_despido = COALESCE(?, fecha_despido), motivo = COALESCE(?, motivo) WHERE id = ?",
+    args: [discord_id !== undefined ? (String(discord_id).replace(/[^0-9]/g, '') || 'N/A') : null, nombre ? nombre.trim() : null, rango_anterior || null, jefatura || null, fecha_despido || null, motivo ?? null, req.params.id]
+  });
+  notificar('despidos_actualizados');
+  res.json({ message: "Actualizado." });
 });
 app.delete('/api/despidos/:id', async (req, res) => { await db.execute({ sql: "DELETE FROM historial_despidos WHERE id = ?", args: [req.params.id] }); notificar('despidos_actualizados'); res.json({ message: "Eliminado." }); });
 
