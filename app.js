@@ -140,11 +140,7 @@ const Notif = {
 };
 
 function escHtml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 function obtenerNombreServidorDiscord(u) {
@@ -193,6 +189,10 @@ function obtenerInfoRolCatalogo(roleId) {
     { key: 'bot_sep_clinica', nombre: '────✧ÁREA CLÍNICA✧────', color: '#9ca3af' },
     { key: 'bot_sep_coordinacion', nombre: '────✧COORDINACIÓN✧────', color: '#9ca3af' },
     { key: 'bot_sep_jefatura', nombre: '────✧JEFATURA GENERAL✧────', color: '#9ca3af' },
+    { key: 'bot_sep_eventuales', nombre: '────✧EVENTUALES✧────', color: '#9ca3af' },
+    { key: 'bot_rol_warn', nombre: '『⚠️』・Warn', color: '#f59e0b' },
+    { key: 'bot_sep_ciudadania', nombre: '────✧CIUDADANIA✧────', color: '#9ca3af' },
+    { key: 'bot_rol_ciudadano', nombre: '『🎭』・Ciudadano', color: '#fca5a5' },
     { key: 'bot_rol_admin_interna', nombre: 'Administración interna EMS', color: '#38bdf8' },
     { key: 'bot_rol_escala_cirugia', nombre: '『🥼』・ Escala Cirugía', color: '#a78bfa' },
     { key: 'bot_rol_escala_medicina', nombre: '『🩺』・ Escala Medicina', color: '#60a5fa' },
@@ -741,7 +741,7 @@ async function abrirModalMiPerfil() {
 }
 
 // =========================================================================
-// BOT: SEPARADORES, CANALES POR ID, CATÁLOGO DE ROLES Y VISTA PREVIA
+// BOT: SEPARADORES, WARN, BAJA/CIUDADANÍA, CANALES, CATÁLOGO Y PREVIEW
 // =========================================================================
 
 async function cargarConfigBot() {
@@ -762,6 +762,11 @@ async function cargarConfigBot() {
     cfgRolEscalaMedicina: 'bot_rol_escala_medicina',
     cfgRolMiembroEms: 'bot_rol_miembro_ems',
     cfgCanalDireccion: 'bot_canal_direccion',
+    cfgSepEventuales: 'bot_sep_eventuales',
+    cfgRolWarn: 'bot_rol_warn',
+    cfgSepCiudadania: 'bot_sep_ciudadania',
+    cfgRolCiudadano: 'bot_rol_ciudadano',
+    cfgPrefijoBaja: 'bot_prefijo_baja',
     inputCanalPruebas: 'bot_canal_pruebas',
     inputCanalOficial: 'bot_canal_oficial'
   };
@@ -786,7 +791,12 @@ async function guardarSeparadoresYBase() {
     bot_rol_escala_cirugia: (document.getElementById('cfgRolEscalaCirugia')?.value || '').replace(/\D/g, ''),
     bot_rol_escala_medicina: (document.getElementById('cfgRolEscalaMedicina')?.value || '').replace(/\D/g, ''),
     bot_rol_miembro_ems: (document.getElementById('cfgRolMiembroEms')?.value || '').replace(/\D/g, ''),
-    bot_canal_direccion: (document.getElementById('cfgCanalDireccion')?.value || '').replace(/\D/g, '')
+    bot_canal_direccion: (document.getElementById('cfgCanalDireccion')?.value || '').replace(/\D/g, ''),
+    bot_sep_eventuales: (document.getElementById('cfgSepEventuales')?.value || '').replace(/\D/g, ''),
+    bot_rol_warn: (document.getElementById('cfgRolWarn')?.value || '').replace(/\D/g, ''),
+    bot_sep_ciudadania: (document.getElementById('cfgSepCiudadania')?.value || '').replace(/\D/g, ''),
+    bot_rol_ciudadano: (document.getElementById('cfgRolCiudadano')?.value || '').replace(/\D/g, ''),
+    bot_prefijo_baja: (document.getElementById('cfgPrefijoBaja')?.value || '[BAJA]').trim()
   };
 
   const resp = await apiPost('/api/bot/sistema', payload);
@@ -794,7 +804,7 @@ async function guardarSeparadoresYBase() {
   if (resp.ok) {
     await cargarConfigBot();
     await cargarPreviewCambiosBot();
-    Notif.exito(data.message || "Separadores y roles base guardados.");
+    Notif.exito(data.message || "Configuración de separadores, Warn y Baja guardada.");
   } else {
     Notif.error(data.error || "No se pudo guardar la configuración.");
   }
@@ -952,30 +962,43 @@ async function cargarPreviewCambiosBot() {
 
   if (!tbody) return;
   if (!cachePreviewBot.length) {
-    tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-zinc-500 italic text-xs">No hay ascensos o descensos pendientes seleccionados en las tablas.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-zinc-500 italic text-xs">No hay ascensos, warns ni despidos pendientes en las tablas.</td></tr>`;
     return;
   }
 
   tbody.innerHTML = cachePreviewBot.map(c => {
     const listaPerfil = (c.roles_perfil_final && c.roles_perfil_final.length) ? c.roles_perfil_final : (c.roles_agregar || []);
-    const rolesAddHtml = listaPerfil.map(rid => renderRolePillHtml(rid, '')).join(' ') || '<span class="text-zinc-500 text-xs">Ninguno</span>';
-    const rolesDelHtml = (c.roles_quitar || []).map(rid => renderRolePillHtml(rid, '− ')).join(' ') || '<span class="text-zinc-500 text-xs">Ninguno</span>';
+    const rolesAddHtml = listaPerfil.map(rid => renderRolePillHtml(rid, c.accion === 'warn' ? '+ ' : '')).join(' ') || '<span class="text-zinc-500 text-xs">Ninguno (configura IDs arriba)</span>';
 
-    const saltoTag = c.salto >= 2 ? `<span class="text-[10px] font-black bg-pink-500/30 text-pink-200 px-1.5 py-0.5 rounded ml-1">X${c.salto}</span>` : '';
+    let rolesDelHtml = (c.roles_quitar || []).map(rid => renderRolePillHtml(rid, '− ')).join(' ');
+    if (!rolesDelHtml) {
+      rolesDelHtml = c.accion === 'despido'
+        ? '<span class="text-rose-300 text-xs font-bold">Todos los roles anteriores (deja solo Ciudadanía + Ciudadano)</span>'
+        : '<span class="text-zinc-500 text-xs">Ninguno</span>';
+    }
+
+    let accionHtml = '';
+    if (c.accion === 'despido') {
+      accionHtml = `<span class="px-2 py-0.5 rounded bg-rose-500/25 text-rose-200 border border-rose-500/50 text-[10px] font-black uppercase">🚪 DESPIDO / BAJA</span><div class="text-zinc-400 text-[11px] mt-1">Era ${escHtml(c.rango_anterior)}</div>`;
+    } else if (c.accion === 'warn') {
+      accionHtml = `<span class="px-2 py-0.5 rounded bg-amber-500/25 text-amber-200 border border-amber-500/50 text-[10px] font-black uppercase">⚠️ WARN INACTIVIDAD</span><div class="text-zinc-400 text-[11px] mt-1">Solo agrega Eventuales + Warn</div>`;
+    } else {
+      const saltoTag = c.salto >= 2 ? `<span class="text-[10px] font-black bg-pink-500/30 text-pink-200 px-1.5 py-0.5 rounded ml-1">X${c.salto}</span>` : '';
+      const warnExtra = c.con_warn ? `<span class="text-[10px] font-black bg-amber-500/30 text-amber-200 px-1.5 py-0.5 rounded ml-1">+WARN</span>` : '';
+      accionHtml = `<span class="text-zinc-400">${escHtml(c.rango_anterior)}</span> <span class="text-pink-400 font-black mx-1">➔</span> <strong class="text-white">${escHtml(c.rango_nuevo)}</strong>${saltoTag}${warnExtra}`;
+    }
+
+    const apodoHtml = c.apodo_nuevo !== c.apodo_actual
+      ? `<div class="text-zinc-400 line-through">${escHtml(c.apodo_actual)}</div><div class="${c.accion === 'despido' ? 'text-rose-300' : 'text-emerald-300'} font-bold">➔ ${escHtml(c.apodo_nuevo)}</div>`
+      : `<div class="text-zinc-300">${escHtml(c.apodo_actual)}</div><div class="text-[10px] text-zinc-500">(Sin cambio de apodo)</div>`;
+
     const sinIdTag = !c.tiene_discord_valido ? `<span class="text-[10px] text-amber-300 block">⚠️ Sin Discord ID</span>` : '';
 
     return `
       <tr class="fluid-row">
         <td class="fluid-td font-mono-code text-xs text-zinc-300">${escHtml(c.discord_id || 'N/A')}${sinIdTag}</td>
-        <td class="fluid-td text-xs">
-          <span class="text-zinc-400">${escHtml(c.rango_anterior)}</span>
-          <span class="text-pink-400 font-black mx-1">➔</span>
-          <strong class="text-white">${escHtml(c.rango_nuevo)}</strong>${saltoTag}
-        </td>
-        <td class="fluid-td font-mono-code text-xs">
-          <div class="text-zinc-400 line-through">${escHtml(c.apodo_actual)}</div>
-          <div class="text-emerald-300 font-bold">➔ ${escHtml(c.apodo_nuevo)}</div>
-        </td>
+        <td class="fluid-td text-xs">${accionHtml}</td>
+        <td class="fluid-td font-mono-code text-xs">${apodoHtml}</td>
         <td class="fluid-td"><div class="flex flex-wrap gap-1">${rolesAddHtml}</div></td>
         <td class="fluid-td"><div class="flex flex-wrap gap-1">${rolesDelHtml}</div></td>
       </tr>
@@ -996,7 +1019,7 @@ function generarResumenReporte(repRaw) {
   const nOp = Object.values(r.ascensosOperativa || {}).reduce((acc, arr) => acc + (arr ? arr.length : 0), 0);
   const nMed = Object.values(r.ascensosMedica || {}).reduce((acc, arr) => acc + (arr ? arr.length : 0), 0);
   const nBonos = (r.bonos50k || []).length + (r.bonos100k || []).length;
-  return `📊 <strong>Resumen (${escHtml(r.fecha || '')}):</strong> ${nOp + nMed} ascensos médicos/operativos · ${nEsp} especiales · ${nExp} expulsados · ${nInact} inactividad (WARN) · ${nDesc} descensos · ${nBonos} bonos por horas.`;
+  return `📊 <strong>Resumen (${escHtml(r.fecha || '')}):</strong> ${nOp + nMed} ascensos médicos/operativos · ${nEsp} especiales · ${nExp} expulsados (BAJA) · ${nInact} inactividad (WARN) · ${nDesc} descensos · ${nBonos} bonos por horas.`;
 }
 
 function formatoTagUsuario(persona, incluirSalto = false) {
@@ -1264,7 +1287,7 @@ async function confirmarYAplicarCierreDefinitivo() {
   const contenidoMensaje = (document.getElementById('txtPlantillaDiscord')?.value || '').trim();
 
   const detalles = [];
-  if (aplicarBot) detalles.push("cambiará apodos y roles en Discord");
+  if (aplicarBot) detalles.push("aplicará ascensos, warns y bajas en Discord");
   if (publicarMensaje) detalles.push("publicará el anuncio en el Canal Oficial");
   detalles.push("actualizará las tablas, archivará despidos y reiniciará horas");
 

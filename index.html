@@ -23,7 +23,7 @@
           <h1 class="text-xl md:text-2xl font-black uppercase text-white tracking-wider flex items-center gap-2">
             EMS <span class="text-pink-400">ORIGEN</span> <span class="text-xs font-bold text-zinc-400">ROLEPLAY</span>
           </h1>
-          <p class="text-xs text-zinc-400">Control Departamental · Bot Discord 100% Integrado (Mensajes, Apodos y Roles por Escala)</p>
+          <p class="text-xs text-zinc-400">Control Departamental · Bot Discord 100% Integrado (Ascensos, Warns, Bajas y Mensajes)</p>
         </div>
       </div>
 
@@ -221,17 +221,17 @@
       </div>
     </section>
 
-    <!-- APARTADO DEL BOT: SEPARADORES, CATÁLOGO DE IDS, PREFIJOS Y PREVISUALIZACIÓN -->
+    <!-- APARTADO DEL BOT: SEPARADORES, WARN, DESPIDO/BAJA, CATÁLOGO Y PREVISUALIZACIÓN -->
     <section id="seccion-botconfig" class="hidden space-y-5">
 
-      <!-- 1. IDS DE SEPARADORES, ESCALAS Y ROLES BASE -->
+      <!-- 1. IDS DE SEPARADORES, ESCALAS, WARN Y DESPIDO/BAJA -->
       <div class="card-ems p-6 rounded-3xl space-y-4 border-l-4 border-sky-500">
         <div class="flex flex-wrap justify-between items-center gap-3 border-b border-zinc-800 pb-3">
           <div>
-            <h2 class="text-xl font-black text-white uppercase">📌 IDs de Roles Separadores, Escalas y Base</h2>
-            <p class="text-xs text-zinc-400">Pega aquí los IDs de los separadores (<code>✧ESCALA BÁSICA✧</code>, <code>✧ESCALA ENFERMERÍA✧</code>, <code>✧ÁREA CLÍNICA✧</code>, <code>✧COORDINACIÓN✧</code>, <code>✧JEFATURA GENERAL✧</code>) y roles compartidos. El bot los pondrá y cambiará automáticamente al pulsar <strong>Aplicar Cambios</strong>.</p>
+            <h2 class="text-xl font-black text-white uppercase">📌 IDs de Roles Separadores, Escalas, Warn y Despido (Baja)</h2>
+            <p class="text-xs text-zinc-400">Configura aquí los IDs de separadores, roles de <strong>WARN</strong> (<code>✧EVENTUALES✧</code> + <code>『⚠️』・Warn</code>) y roles de <strong>DESPIDO</strong> (<code>✧CIUDADANIA✧</code> + <code>『🎭』・Ciudadano</code> + prefijo <code>[BAJA]</code>).</p>
           </div>
-          <button onclick="guardarSeparadoresYBase()" class="bg-sky-600 hover:bg-sky-500 text-white font-black px-5 py-2.5 rounded-xl text-xs uppercase">💾 Guardar Separadores y Base</button>
+          <button onclick="guardarSeparadoresYBase()" class="bg-sky-600 hover:bg-sky-500 text-white font-black px-5 py-2.5 rounded-xl text-xs uppercase">💾 Guardar Toda esta Configuración</button>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
@@ -245,7 +245,14 @@
           <div><label class="block font-bold text-purple-300 mb-1 text-[11px] uppercase">Rol Escala Cirugía</label><input type="text" id="cfgRolEscalaCirugia" placeholder="1489804255672926272" oninput="this.value=this.value.replace(/[^0-9]/g,'')" class="w-full input-ems px-3 py-2 rounded-xl font-mono-code"></div>
           <div><label class="block font-bold text-blue-300 mb-1 text-[11px] uppercase">Rol Escala Medicina</label><input type="text" id="cfgRolEscalaMedicina" placeholder="1485395813965238362" oninput="this.value=this.value.replace(/[^0-9]/g,'')" class="w-full input-ems px-3 py-2 rounded-xl font-mono-code"></div>
           <div><label class="block font-bold text-rose-300 mb-1 text-[11px] uppercase">Rol Miembro de EMS</label><input type="text" id="cfgRolMiembroEms" placeholder="1485606548364464309" oninput="this.value=this.value.replace(/[^0-9]/g,'')" class="w-full input-ems px-3 py-2 rounded-xl font-mono-code"></div>
-          <div><label class="block font-bold text-amber-300 mb-1 text-[11px] uppercase">ID Canal Tickets Dirección</label><input type="text" id="cfgCanalDireccion" placeholder="1495794084009349394" oninput="this.value=this.value.replace(/[^0-9]/g,'')" class="w-full input-ems px-3 py-2 rounded-xl font-mono-code"></div>
+          <div><label class="block font-bold text-indigo-300 mb-1 text-[11px] uppercase">ID Canal Tickets Dirección</label><input type="text" id="cfgCanalDireccion" placeholder="1495794084009349394" oninput="this.value=this.value.replace(/[^0-9]/g,'')" class="w-full input-ems px-3 py-2 rounded-xl font-mono-code"></div>
+
+          <!-- FILA DEDICADA PARA WARN Y DESPIDO / BAJA -->
+          <div><label class="block font-bold text-amber-300 mb-1 text-[11px] uppercase">⚠️ Separador EVENTUALES (Warn)</label><input type="text" id="cfgSepEventuales" placeholder="ID ✧EVENTUALES✧" oninput="this.value=this.value.replace(/[^0-9]/g,'')" class="w-full input-ems px-3 py-2 rounded-xl font-mono-code border-amber-500/40"></div>
+          <div><label class="block font-bold text-amber-300 mb-1 text-[11px] uppercase">⚠️ Rol 『⚠️』・Warn</label><input type="text" id="cfgRolWarn" placeholder="ID Rol Warn" oninput="this.value=this.value.replace(/[^0-9]/g,'')" class="w-full input-ems px-3 py-2 rounded-xl font-mono-code border-amber-500/40"></div>
+          <div><label class="block font-bold text-red-300 mb-1 text-[11px] uppercase">🚪 Separador CIUDADANIA (Baja)</label><input type="text" id="cfgSepCiudadania" placeholder="ID ✧CIUDADANIA✧" oninput="this.value=this.value.replace(/[^0-9]/g,'')" class="w-full input-ems px-3 py-2 rounded-xl font-mono-code border-red-500/40"></div>
+          <div><label class="block font-bold text-red-300 mb-1 text-[11px] uppercase">🚪 Rol 『🎭』・Ciudadano (Baja)</label><input type="text" id="cfgRolCiudadano" placeholder="ID Rol Ciudadano" oninput="this.value=this.value.replace(/[^0-9]/g,'')" class="w-full input-ems px-3 py-2 rounded-xl font-mono-code border-red-500/40"></div>
+          <div><label class="block font-bold text-red-300 mb-1 text-[11px] uppercase">🚪 Prefijo Apodo Despido</label><input type="text" id="cfgPrefijoBaja" value="[BAJA]" placeholder="[BAJA]" class="w-full input-ems px-3 py-2 rounded-xl font-mono-code font-bold text-red-200 border-red-500/40"></div>
         </div>
       </div>
 
@@ -300,11 +307,11 @@
         </div>
       </div>
 
-      <!-- 4. VISTA PREVIA VISUAL DE CÓMO QUEDA CADA PERFIL (ROLES Y APODOS) -->
+      <!-- 4. VISTA PREVIA VISUAL DE CÓMO QUEDA CADA PERFIL (ASCENSOS, WARNS Y BAJAS) -->
       <div class="card-ems p-6 rounded-3xl space-y-4 border-l-4 border-emerald-500">
         <div class="flex flex-wrap justify-between items-center gap-3 border-b border-zinc-800 pb-3">
           <div>
-            <h2 class="text-xl font-black text-white uppercase">👀 Vista Previa de Cambios de Apodo y Roles (<span id="countCambiosBot">0</span>)</h2>
+            <h2 class="text-xl font-black text-white uppercase">👀 Vista Previa de Cambios del Bot: Ascensos, Warns y Bajas (<span id="countCambiosBot">0</span>)</h2>
             <p class="text-xs text-zinc-400">Solo vista previa: ningún cambio se aplica en Discord hasta que presiones <strong>Aplicar Cambios</strong> en la previsualización del cierre.</p>
           </div>
           <div class="flex flex-wrap gap-2">
@@ -318,7 +325,7 @@
             <thead>
               <tr class="bg-emerald-950/40 text-emerald-200">
                 <th class="fluid-th w-40">DISCORD ID</th>
-                <th class="fluid-th w-1/5">CAMBIO DE RANGO</th>
+                <th class="fluid-th w-1/5">ACCIÓN / CAMBIO</th>
                 <th class="fluid-th w-1/4">APODO ANTES ➔ DESPUÉS</th>
                 <th class="fluid-th w-1/4">ROLES QUE TENDRÁ / AGREGA (+)</th>
                 <th class="fluid-th w-1/5">ROLES QUE QUITA (-)</th>
@@ -343,7 +350,7 @@
         </div>
       </div>
 
-      <!-- CANALES DEL BOT (REEMPLAZA WEBHOOKS) -->
+      <!-- CANALES DEL BOT (SIN WEBHOOKS) -->
       <div class="bg-black/50 p-5 rounded-2xl border border-indigo-500/30 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -416,7 +423,7 @@
             <p class="text-xs text-zinc-300"><strong>Modo Previsualización:</strong> todavía no se ha cambiado ningún rol, apodo ni tabla.</p>
             <label class="flex items-center gap-2 text-xs text-emerald-300 font-bold cursor-pointer">
               <input type="checkbox" id="chkAplicarBotEnCierre" checked class="accent-emerald-500">
-              <span>🤖 Cambiar apodos y roles automáticamente en Discord al aplicar</span>
+              <span>🤖 Aplicar cambios de apodos, ascensos, warns y bajas en Discord con el Bot</span>
             </label>
             <label class="flex items-center gap-2 text-xs text-sky-300 font-bold cursor-pointer">
               <input type="checkbox" id="chkPublicarMensajeEnCierre" checked class="accent-sky-500">

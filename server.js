@@ -56,7 +56,7 @@ app.get('/', (req, res) => {
 app.get('/ping', (req, res) => res.status(200).send('OK'));
 
 // =========================================================================
-// BOT DE DISCORD: MENSAJES POR ID DE CANAL, APODOS Y ROLES POR ESCALA
+// BOT DE DISCORD: MENSAJES POR ID, ASCENSOS, WARNS (EVENTUALES) Y BAJAS
 // =========================================================================
 
 function botListo() {
@@ -162,8 +162,8 @@ async function enviarMensajeBotACanal(channelId, contenido) {
   return { ok: true };
 }
 
-// CALCULA ROLES CON SEPARADORES Y CONSERVA ÁREA CLÍNICA EN SUPERVISOR / COORD / JEFATURA
-async function calcularCambioBotParaPersona({ discord_id, nombre, rango_anterior, rango_nuevo, jefatura_nueva, salto = 1 }, reglasData) {
+async function calcularCambioBotParaPersona(p, reglasData) {
+  const { accion = 'rango', discord_id, nombre, rango_anterior, rango_nuevo, jefatura_nueva, salto = 1, con_warn = false } = p;
   const cleanId = String(discord_id || '').replace(/\D/g, '');
   const tieneIdValido = cleanId.length >= 15;
   const sys = reglasData.sistema || {};
@@ -174,16 +174,15 @@ async function calcularCambioBotParaPersona({ discord_id, nombre, rango_anterior
   const sepClinica = String(sys.bot_sep_clinica || '').replace(/\D/g, '');
   const sepCoord = String(sys.bot_sep_coordinacion || '').replace(/\D/g, '');
   const sepJefatura = String(sys.bot_sep_jefatura || '').replace(/\D/g, '');
+  const sepEventuales = String(sys.bot_sep_eventuales || '').replace(/\D/g, '');
+  const rolWarn = String(sys.bot_rol_warn || '').replace(/\D/g, '');
+  const sepCiudadania = String(sys.bot_sep_ciudadania || '').replace(/\D/g, '');
+  const rolCiudadano = String(sys.bot_rol_ciudadano || '').replace(/\D/g, '');
+  const prefijoBaja = String(sys.bot_prefijo_baja || '[BAJA]').trim() || '[BAJA]';
   const rolAdminInterna = String(sys.bot_rol_admin_interna || '').replace(/\D/g, '');
   const rolCirugia = String(sys.bot_rol_escala_cirugia || '1489804255672926272').replace(/\D/g, '');
   const rolMedicina = String(sys.bot_rol_escala_medicina || '1485395813965238362').replace(/\D/g, '');
   const rolMiembroEms = String(sys.bot_rol_miembro_ems || '1485606548364464309').replace(/\D/g, '');
-
-  const reglaNueva = reglasData.mapa.get(String(rango_nuevo || '').toLowerCase().trim()) || null;
-  const reglaAnterior = reglasData.mapa.get(String(rango_anterior || '').toLowerCase().trim()) || null;
-  const areaDestino = (reglaNueva?.area || 'basica').toLowerCase().trim();
-  const rolPrincipalNuevo = String(reglaNueva?.role_id || '').replace(/\D/g, '');
-  const extrasNuevos = String(reglaNueva?.roles_extra_ids || '').split(',').map(s => s.replace(/\D/g, '')).filter(Boolean);
 
   let apodoActual = nombre || 'Sin Nombre';
   let rolesMiembroActual = null;
@@ -196,6 +195,66 @@ async function calcularCambioBotParaPersona({ discord_id, nombre, rango_anterior
     }
   }
 
+  // CASO 1: DESPIDO / BAJA -> Apodo [BAJA] Nombre y deja SOLO Ciudadanía + Ciudadano
+  if (accion === 'despido') {
+    const apodoNuevo = aplicarPrefijoApodo(apodoActual, prefijoBaja);
+    const rolesFinales = [sepCiudadania, rolCiudadano].filter(Boolean);
+    const finalesSet = new Set(rolesFinales);
+    const rolesAgregarReales = rolesMiembroActual
+      ? rolesFinales.filter(id => !rolesMiembroActual.includes(id))
+      : rolesFinales;
+    const rolesQuitarFinal = rolesMiembroActual
+      ? rolesMiembroActual.filter(id => !finalesSet.has(id))
+      : [];
+
+    return {
+      accion: 'despido',
+      discord_id: cleanId || 'N/A',
+      tiene_discord_valido: tieneIdValido,
+      nombre,
+      rango_anterior,
+      rango_nuevo: 'BAJA / Ciudadano',
+      salto: 1,
+      con_warn: false,
+      apodo_actual: apodoActual,
+      apodo_nuevo: apodoNuevo,
+      roles_agregar: rolesAgregarReales,
+      roles_quitar: rolesQuitarFinal,
+      roles_perfil_final: rolesFinales
+    };
+  }
+
+  // CASO 2: SOLO WARN -> Agrega únicamente EVENTUALES + Warn (sin tocar apodo ni quitar roles)
+  if (accion === 'warn') {
+    const rolesWarn = [sepEventuales, rolWarn].filter(Boolean);
+    const rolesAgregarReales = rolesMiembroActual
+      ? rolesWarn.filter(id => !rolesMiembroActual.includes(id))
+      : rolesWarn;
+
+    return {
+      accion: 'warn',
+      discord_id: cleanId || 'N/A',
+      tiene_discord_valido: tieneIdValido,
+      nombre,
+      rango_anterior,
+      rango_nuevo: rango_anterior,
+      salto: 1,
+      con_warn: true,
+      apodo_actual: apodoActual,
+      apodo_nuevo: apodoActual,
+      roles_agregar: rolesAgregarReales,
+      roles_quitar: [],
+      roles_perfil_final: rolesWarn
+    };
+  }
+
+  // CASO 3: ASCENSO / DESCENSO DE RANGO
+  const reglaNueva = reglasData.mapa.get(String(rango_nuevo || '').toLowerCase().trim()) || null;
+  const reglaAnterior = reglasData.mapa.get(String(rango_anterior || '').toLowerCase().trim()) || null;
+  const areaDestino = (reglaNueva?.area || 'basica').toLowerCase().trim();
+  const rolPrincipalNuevo = String(reglaNueva?.role_id || '').replace(/\D/g, '');
+  const extrasNuevos = String(reglaNueva?.roles_extra_ids || '').split(',').map(s => s.replace(/\D/g, '')).filter(Boolean);
+
   const apodoNuevo = reglaNueva && reglaNueva.prefijo
     ? aplicarPrefijoApodo(apodoActual, reglaNueva.prefijo)
     : apodoActual;
@@ -207,21 +266,13 @@ async function calcularCambioBotParaPersona({ discord_id, nombre, rango_anterior
   const delSet = (setIds) => { setIds.forEach(id => candidatosQuitar.add(id)); };
 
   if (areaDestino === 'basica') {
-    addId(sepBasica);
-    addId(rolPrincipalNuevo);
-    extrasNuevos.forEach(addId);
-    addId(rolMiembroEms);
-
+    addId(sepBasica); addId(rolPrincipalNuevo); extrasNuevos.forEach(addId); addId(rolMiembroEms);
     delId(sepEnfermeria); delId(sepClinica); delId(sepCoord); delId(sepJefatura);
     delId(rolAdminInterna); delId(rolCirugia); delId(rolMedicina);
     delSet(pa.basica); delSet(pa.enfermeria); delSet(pa.clinica);
     delSet(pa.supervisor); delSet(pa.coordinador); delSet(pa.jefatura);
   } else if (areaDestino === 'enfermeria') {
-    addId(sepEnfermeria);
-    addId(rolPrincipalNuevo);
-    extrasNuevos.forEach(addId);
-    addId(rolMiembroEms);
-
+    addId(sepEnfermeria); addId(rolPrincipalNuevo); extrasNuevos.forEach(addId); addId(rolMiembroEms);
     delId(sepBasica); delId(sepClinica); delId(sepCoord); delId(sepJefatura);
     delId(rolAdminInterna); delId(rolCirugia); delId(rolMedicina);
     delSet(pa.basica); delSet(pa.enfermeria); delSet(pa.clinica);
@@ -230,43 +281,28 @@ async function calcularCambioBotParaPersona({ discord_id, nombre, rango_anterior
     addId(sepClinica);
     if (jefatura_nueva === 'cirugia') addId(rolCirugia);
     if (jefatura_nueva === 'medicina') addId(rolMedicina);
-    addId(rolPrincipalNuevo);
-    extrasNuevos.forEach(addId);
-    addId(rolMiembroEms);
-
+    addId(rolPrincipalNuevo); extrasNuevos.forEach(addId); addId(rolMiembroEms);
     delId(sepBasica); delId(sepEnfermeria);
     delSet(pa.basica); delSet(pa.enfermeria); delSet(pa.clinica);
   } else if (areaDestino === 'supervisor') {
-    addId(sepCoord);
-    addId(rolPrincipalNuevo);
-    extrasNuevos.forEach(addId);
-    addId(rolMiembroEms);
-
+    addId(sepCoord); addId(rolPrincipalNuevo); extrasNuevos.forEach(addId); addId(rolMiembroEms);
     delId(sepBasica); delId(sepEnfermeria); delId(sepJefatura); delId(rolAdminInterna);
     delSet(pa.basica); delSet(pa.enfermeria); delSet(pa.coordinador); delSet(pa.jefatura);
   } else if (areaDestino === 'coordinador') {
-    addId(sepCoord);
-    addId(rolPrincipalNuevo);
-    addId(rolAdminInterna);
-    extrasNuevos.forEach(addId);
-    addId(rolMiembroEms);
-
+    addId(sepCoord); addId(rolPrincipalNuevo); addId(rolAdminInterna); extrasNuevos.forEach(addId); addId(rolMiembroEms);
     delId(sepBasica); delId(sepEnfermeria); delId(sepJefatura);
     delSet(pa.basica); delSet(pa.enfermeria); delSet(pa.supervisor); delSet(pa.jefatura);
   } else if (areaDestino === 'jefatura') {
-    addId(sepJefatura);
-    addId(rolPrincipalNuevo);
-    addId(sepCoord);
-    addId(rolAdminInterna);
-    extrasNuevos.forEach(addId);
-    addId(rolMiembroEms);
-
+    addId(sepJefatura); addId(rolPrincipalNuevo); addId(sepCoord); addId(rolAdminInterna); extrasNuevos.forEach(addId); addId(rolMiembroEms);
     delId(sepBasica); delId(sepEnfermeria);
     delSet(pa.basica); delSet(pa.enfermeria); delSet(pa.supervisor); delSet(pa.coordinador); delSet(pa.jefatura);
   } else {
-    addId(rolPrincipalNuevo);
-    extrasNuevos.forEach(addId);
-    addId(rolMiembroEms);
+    addId(rolPrincipalNuevo); extrasNuevos.forEach(addId); addId(rolMiembroEms);
+  }
+
+  if (con_warn) {
+    addId(sepEventuales);
+    addId(rolWarn);
   }
 
   for (const id of agregar) candidatosQuitar.delete(id);
@@ -277,7 +313,6 @@ async function calcularCambioBotParaPersona({ discord_id, nombre, rango_anterior
 
   if (rolesMiembroActual) {
     rolesQuitarFinal = Array.from(candidatosQuitar).filter(id => rolesMiembroActual.includes(id));
-
     for (const id of agregar) pushUnique(id);
     if (['supervisor', 'coordinador', 'jefatura'].includes(areaDestino)) {
       if (sepClinica && rolesMiembroActual.includes(sepClinica)) pushUnique(sepClinica);
@@ -313,12 +348,14 @@ async function calcularCambioBotParaPersona({ discord_id, nombre, rango_anterior
     : Array.from(agregar);
 
   return {
+    accion: 'rango',
     discord_id: cleanId || 'N/A',
     tiene_discord_valido: tieneIdValido,
     nombre,
     rango_anterior,
     rango_nuevo,
     salto,
+    con_warn,
     apodo_actual: apodoActual,
     apodo_nuevo: apodoNuevo,
     roles_agregar: rolesAgregarReales,
@@ -348,7 +385,7 @@ async function ejecutarCambioBotIndividual(cambio) {
     if (!rAdd.ok) errores.push(`poner(${rAdd.status})`);
   }
 
-  if (cambio.apodo_nuevo) {
+  if (cambio.apodo_nuevo && cambio.apodo_nuevo !== cambio.apodo_actual) {
     await db.execute({
       sql: "UPDATE usuarios SET discord_nick = ? WHERE discord_id = ?",
       args: [cambio.apodo_nuevo, cambio.discord_id]
@@ -587,7 +624,7 @@ app.get('/api/auth/discord/me', async (req, res) => {
 });
 
 // =========================================================================
-// API DEL BOT: SEPARADORES, CANALES, CATÁLOGO, REGLAS Y MENSAJES
+// API DEL BOT: SEPARADORES, WARN, BAJA, CANALES, CATÁLOGO Y MENSAJES
 // =========================================================================
 
 app.get('/api/bot/config', async (req, res) => {
@@ -604,22 +641,25 @@ app.get('/api/bot/config', async (req, res) => {
 });
 
 app.post('/api/bot/sistema', async (req, res) => {
-  const permitidas = [
+  const numericas = [
     'bot_canal_pruebas', 'bot_canal_oficial', 'bot_canal_direccion',
     'bot_sep_basica', 'bot_sep_enfermeria', 'bot_sep_clinica',
     'bot_sep_coordinacion', 'bot_sep_jefatura',
+    'bot_sep_eventuales', 'bot_rol_warn',
+    'bot_sep_ciudadania', 'bot_rol_ciudadano',
     'bot_rol_admin_interna', 'bot_rol_escala_cirugia',
     'bot_rol_escala_medicina', 'bot_rol_miembro_ems'
   ];
   try {
-    for (const k of permitidas) {
+    for (const k of numericas) {
       if (req.body[k] !== undefined) {
         const val = String(req.body[k] || '').replace(/\D/g, '');
-        await db.execute({
-          sql: "INSERT OR REPLACE INTO configuracion_sistema (clave, valor) VALUES (?, ?)",
-          args: [k, val]
-        });
+        await db.execute({ sql: "INSERT OR REPLACE INTO configuracion_sistema (clave, valor) VALUES (?, ?)", args: [k, val] });
       }
+    }
+    if (req.body.bot_prefijo_baja !== undefined) {
+      const prefBaja = String(req.body.bot_prefijo_baja || '[BAJA]').trim().slice(0, 16) || '[BAJA]';
+      await db.execute({ sql: "INSERT OR REPLACE INTO configuracion_sistema (clave, valor) VALUES ('bot_prefijo_baja', ?)", args: [prefBaja] });
     }
     notificar('bot_config_actualizada');
     res.json({ message: "Configuración del bot guardada correctamente." });
@@ -738,6 +778,15 @@ async function construirDatosCierreSemanal() {
     const h = parsearHorasServer(item.horas_semana);
     if (item.faltas === 'DESPIDO') {
       reporte.expulsados.push({ id: item.id, nombre: item.nombre, discord_id: item.discord_id, rango_anterior: item.rango_actual, jefatura: item.jefatura, descripcion: item.descripcion });
+      cambiosBotPendientes.push({
+        accion: 'despido',
+        discord_id: item.discord_id,
+        nombre: item.nombre,
+        rango_anterior: item.rango_actual,
+        rango_nuevo: 'BAJA / Ciudadano',
+        jefatura_nueva: '',
+        salto: 1
+      });
       continue;
     }
     if (item.faltas === 'WARN') {
@@ -763,13 +812,14 @@ async function construirDatosCierreSemanal() {
   const operacionesAscensos = [];
   for (const item of activos) {
     const postular = (item.rango_postular || item.rango_actual || '').trim();
+    const tieneWarn = item.faltas === 'WARN';
     let nuevaJefatura = item.jefatura;
     let nuevoRangoActual = postular;
     let nuevoExamen = item.examen;
 
     if (CARGOS_JEFATURA_LISTA.some(cargo => postular.toLowerCase() === cargo.toLowerCase())) {
       reporte.ascensosEspeciales.push({ nombre: item.nombre, discord_id: item.discord_id, rango_anterior: item.rango_actual, rango_nuevo: postular, salto: 1 });
-      cambiosBotPendientes.push({ discord_id: item.discord_id, nombre: item.nombre, rango_anterior: item.rango_actual, rango_nuevo: postular, jefatura_nueva: '', salto: 1 });
+      cambiosBotPendientes.push({ accion: 'rango', discord_id: item.discord_id, nombre: item.nombre, rango_anterior: item.rango_actual, rango_nuevo: postular, jefatura_nueva: '', salto: 1, con_warn: tieneWarn });
       operacionesAscensos.push({ tipo: 'a_jefatura', item, postular });
       continue;
     }
@@ -777,7 +827,7 @@ async function construirDatosCierreSemanal() {
     if (postular === 'Supervisor' || postular === 'Coordinador' || postular.includes('Supervisor') || postular.includes('Coordinador')) {
       const rangoCoordFinal = postular.includes('Coordinador') ? 'Coordinador' : 'Supervisor';
       reporte.ascensosEspeciales.push({ nombre: item.nombre, discord_id: item.discord_id, rango_anterior: item.rango_actual, rango_nuevo: rangoCoordFinal, salto: 1 });
-      cambiosBotPendientes.push({ discord_id: item.discord_id, nombre: item.nombre, rango_anterior: item.rango_actual, rango_nuevo: rangoCoordFinal, jefatura_nueva: '', salto: 1 });
+      cambiosBotPendientes.push({ accion: 'rango', discord_id: item.discord_id, nombre: item.nombre, rango_anterior: item.rango_actual, rango_nuevo: rangoCoordFinal, jefatura_nueva: '', salto: 1, con_warn: tieneWarn });
       operacionesAscensos.push({ tipo: 'a_coordinacion', item, rangoCoordFinal });
       continue;
     }
@@ -791,19 +841,35 @@ async function construirDatosCierreSemanal() {
     const pesoAnt = JERARQUIA_SERVER[item.rango_actual] || 0;
     const pesoNuevo = JERARQUIA_SERVER[nuevoRangoActual] || 0;
     const salto = Math.max(1, Math.round(pesoNuevo - pesoAnt));
+    let huboCambioRango = false;
 
     if (pesoNuevo < pesoAnt || postular.includes('(Bajar)')) {
+      huboCambioRango = true;
       reporte.descensos.push({ nombre: item.nombre, discord_id: item.discord_id, rango_anterior: item.rango_actual, rango_nuevo: nuevoRangoActual, salto: 1 });
-      cambiosBotPendientes.push({ discord_id: item.discord_id, nombre: item.nombre, rango_anterior: item.rango_actual, rango_nuevo: nuevoRangoActual, jefatura_nueva: nuevaJefatura, salto: 1 });
+      cambiosBotPendientes.push({ accion: 'rango', discord_id: item.discord_id, nombre: item.nombre, rango_anterior: item.rango_actual, rango_nuevo: nuevoRangoActual, jefatura_nueva: nuevaJefatura, salto: 1, con_warn: tieneWarn });
     } else if (pesoNuevo > pesoAnt || (veniaDeEnfermeria && nuevaJefatura !== 'enfermeria')) {
+      huboCambioRango = true;
       const info = { nombre: item.nombre, discord_id: item.discord_id, rango_anterior: item.rango_actual, rango_nuevo: nuevoRangoActual, jefatura_nueva: nuevaJefatura, salto };
       if (nuevoRangoActual === 'Estudiante' && nuevaJefatura === 'enfermeria') reporte.ascensosMedica["Estudiante (En Espera)"].push(info);
       else if (reporte.ascensosOperativa[nuevoRangoActual]) reporte.ascensosOperativa[nuevoRangoActual].push(info);
       else if (reporte.ascensosMedica[nuevoRangoActual]) reporte.ascensosMedica[nuevoRangoActual].push(info);
       else reporte.ascensosEspeciales.push(info);
 
-      cambiosBotPendientes.push({ discord_id: item.discord_id, nombre: item.nombre, rango_anterior: item.rango_actual, rango_nuevo: nuevoRangoActual, jefatura_nueva: nuevaJefatura, salto });
+      cambiosBotPendientes.push({ accion: 'rango', discord_id: item.discord_id, nombre: item.nombre, rango_anterior: item.rango_actual, rango_nuevo: nuevoRangoActual, jefatura_nueva: nuevaJefatura, salto, con_warn: tieneWarn });
     }
+
+    if (tieneWarn && !huboCambioRango) {
+      cambiosBotPendientes.push({
+        accion: 'warn',
+        discord_id: item.discord_id,
+        nombre: item.nombre,
+        rango_anterior: item.rango_actual,
+        rango_nuevo: item.rango_actual,
+        jefatura_nueva: item.jefatura,
+        salto: 1
+      });
+    }
+
     operacionesAscensos.push({ tipo: 'regular', item, nuevoRangoActual, nuevaJefatura, nuevoExamen });
   }
 
@@ -812,7 +878,7 @@ async function construirDatosCierreSemanal() {
     const rPostular = (c.rango_postular || rActual).trim();
     if (rPostular !== rActual) {
       reporte.ascensosEspeciales.push({ nombre: c.supervisor, discord_id: c.discord_id, rango_anterior: rActual, rango_nuevo: rPostular, salto: 1 });
-      cambiosBotPendientes.push({ discord_id: c.discord_id, nombre: c.supervisor, rango_anterior: rActual, rango_nuevo: rPostular, jefatura_nueva: '', salto: 1 });
+      cambiosBotPendientes.push({ accion: 'rango', discord_id: c.discord_id, nombre: c.supervisor, rango_anterior: rActual, rango_nuevo: rPostular, jefatura_nueva: '', salto: 1 });
     }
   }
 
